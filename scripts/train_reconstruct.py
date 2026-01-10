@@ -56,8 +56,17 @@ def phoneme_bow(tokens, vocab):
     return vec
 
 
-def build_dataset(manifest, hint_stride, target_len):
+def build_dataset(
+    manifest,
+    hint_stride,
+    target_len,
+    phrases_filter=None,
+    hint_scale=1.0,
+    disable_hints=False,
+):
     phrases = list(manifest["phrases"].keys())
+    if phrases_filter:
+        phrases = [p for p in phrases if p in phrases_filter]
     word_to_id = {word: i for i, word in enumerate(phrases)}
     phoneme_vocab = build_phoneme_vocab(manifest)
     word_count = len(word_to_id)
@@ -66,18 +75,26 @@ def build_dataset(manifest, hint_stride, target_len):
 
     def generator():
         for phrase, meta in manifest["phrases"].items():
+            if phrases_filter and phrase not in phrases_filter:
+                continue
             target = np.load(meta["target_npy"]).astype(np.float32)
             derived = np.load(meta["derived_int16_npy"]).astype(np.float32) / 32767.0
 
             hints = {}
-            for name, path in meta["hints_int16_npy"].items():
-                scale = meta["hints_scale"][name]
-                hints[name] = np.load(path).astype(np.float32) * scale
+            if not disable_hints:
+                for name, path in meta["hints_int16_npy"].items():
+                    scale = meta["hints_scale"][name]
+                    hints[name] = np.load(path).astype(np.float32) * scale
 
             derived_ds = downsample_derived(derived, target_len)
-            f1 = upsample_hint(hints["f1"], target_len, hint_stride)
-            f2 = upsample_hint(hints["f2"], target_len, hint_stride)
-            integ = upsample_hint(hints["integral"], target_len, hint_stride)
+            if disable_hints:
+                f1 = np.zeros(target_len, dtype=np.float32)
+                f2 = np.zeros(target_len, dtype=np.float32)
+                integ = np.zeros(target_len, dtype=np.float32)
+            else:
+                f1 = upsample_hint(hints["f1"], target_len, hint_stride) * hint_scale
+                f2 = upsample_hint(hints["f2"], target_len, hint_stride) * hint_scale
+                integ = upsample_hint(hints["integral"], target_len, hint_stride) * hint_scale
 
             word_id = np.int32(word_to_id[phrase])
             word_vec = np.zeros(word_count, dtype=np.float32)
@@ -133,8 +150,11 @@ def main():
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--hint-stride", type=int, default=4)
+    parser.add_argument("--hint-scale", type=float, default=1.0)
+    parser.add_argument("--disable-hints", action="store_true")
     parser.add_argument("--output-dir", default="artifacts/reconstruct")
     parser.add_argument("--run-id", default=None)
+    parser.add_argument("--phrases", nargs="*", default=None)
     args = parser.parse_args()
 
     if args.run_id:
@@ -144,7 +164,12 @@ def main():
     target_len = int(round(manifest["sample_rate"] * manifest["target_seconds"]))
 
     dataset, word_to_id, phoneme_vocab, feature_dim = build_dataset(
-        manifest, args.hint_stride, target_len
+        manifest,
+        args.hint_stride,
+        target_len,
+        phrases_filter=args.phrases,
+        hint_scale=args.hint_scale,
+        disable_hints=args.disable_hints,
     )
     dataset = dataset.repeat().batch(args.batch_size)
 
@@ -155,7 +180,9 @@ def main():
     )
 
     steps_per_epoch = max(1, len(word_to_id) // args.batch_size)
+    train_start = time.time()
     model.fit(dataset, epochs=args.epochs, steps_per_epoch=steps_per_epoch)
+    train_seconds = time.time() - train_start
 
     os.makedirs(args.output_dir, exist_ok=True)
     manifest_hash = hashlib.sha256(
@@ -167,14 +194,15 @@ def main():
         "epochs": args.epochs,
         "batch_size": args.batch_size,
         "hint_stride": args.hint_stride,
+        "hint_scale": args.hint_scale,
+        "disable_hints": args.disable_hints,
+        "phrases": args.phrases or list(word_to_id.keys()),
         "word_count": len(word_to_id),
         "phoneme_count": len(phoneme_vocab),
         "feature_dim": feature_dim,
+        "train_seconds": train_seconds,
         "timestamp": int(time.time()),
     }
-    meta_path = os.path.join(args.output_dir, "run.json")
-    with open(meta_path, "w", encoding="ascii") as handle:
-        json.dump(meta, handle, indent=2, sort_keys=True)
 
     export_model = build_model(target_len, feature_dim=feature_dim, batch_size=1)
     export_model.set_weights(model.get_weights())
@@ -184,6 +212,10 @@ def main():
 
     keras_path = os.path.join(args.output_dir, "model.keras")
     export_model.save(keras_path)
+
+    meta_path = os.path.join(args.output_dir, "run.json")
+    with open(meta_path, "w", encoding="ascii") as handle:
+        json.dump(meta, handle, indent=2, sort_keys=True)
 
     mapping_path = os.path.join(args.output_dir, "word_to_id.json")
     with open(mapping_path, "w", encoding="ascii") as handle:

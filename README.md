@@ -74,6 +74,11 @@ Serve the dashboard with API:
 venv/bin/python main.py dashboard --port 8080
 ```
 
+From the dashboard, you can:
+- List assets and models
+- Run validation modes
+- Start training jobs (with optional phrase subset)
+
 ## Files
 
 - `POC.md` - POC definitions, assumptions, and phases.

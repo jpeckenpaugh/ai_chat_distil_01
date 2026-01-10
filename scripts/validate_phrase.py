@@ -4,9 +4,12 @@ import json
 import os
 import subprocess
 import wave
+from time import time
 
 import numpy as np
 import tensorflow as tf
+
+from add_word import generate_assets
 
 
 def get_litert_interpreter():
@@ -73,10 +76,39 @@ def write_pcm16_mono(path, sample_rate, samples):
         wf.writeframes(samples.tobytes())
 
 
-def build_features(meta, manifest, hint_stride, mode="full"):
+def rms_level(x):
+    return float(np.sqrt(np.mean(np.square(x), dtype=np.float64)))
+
+
+def match_rms(x, target_rms):
+    if target_rms <= 0:
+        return x
+    current = rms_level(x)
+    if current <= 0:
+        return x
+    return x * (target_rms / current)
+
+
+def fade_out_tail(x, sample_rate, fade_ms):
+    if fade_ms <= 0:
+        return x
+    fade_len = int(round(sample_rate * (fade_ms / 1000.0)))
+    if fade_len <= 0:
+        return x
+    fade_len = min(fade_len, len(x))
+    window = np.linspace(1.0, 0.0, fade_len, dtype=np.float32)
+    x[-fade_len:] *= window
+    return x
+
+
+def build_features(
+    meta, manifest, hint_stride, mode="full", word_to_id=None, phoneme_vocab=None
+):
     target_len = int(round(manifest["sample_rate"] * manifest["target_seconds"]))
-    word_to_id = {word: i for i, word in enumerate(manifest["phrases"].keys())}
-    phoneme_vocab = build_phoneme_vocab(manifest)
+    if word_to_id is None:
+        word_to_id = {word: i for i, word in enumerate(manifest["phrases"].keys())}
+    if phoneme_vocab is None:
+        phoneme_vocab = build_phoneme_vocab(manifest)
     word_count = len(word_to_id)
 
     derived = np.load(meta["derived_int16_npy"]).astype(np.float32) / 32767.0
@@ -92,7 +124,9 @@ def build_features(meta, manifest, hint_stride, mode="full"):
     base = np.stack([derived_ds, f1, f2, integ], axis=-1)
 
     word_vec = np.zeros(word_count, dtype=np.float32)
-    word_vec[word_to_id[meta["phrase"]]] = 1.0
+    word_id = word_to_id.get(meta["phrase"])
+    if word_id is not None:
+        word_vec[word_id] = 1.0
     phoneme_vec = phoneme_bow(meta.get("phonemes", []), phoneme_vocab)
 
     word_block = np.tile(word_vec[None, :], (target_len, 1))
@@ -139,6 +173,8 @@ def run_validation(
     hint_stride,
     output_dir,
     mode="full",
+    post_fade_ms=20.0,
+    post_rms_normalize=True,
 ):
     manifest = load_manifest(manifest_path)
     if phrase not in manifest["phrases"]:
@@ -152,6 +188,12 @@ def run_validation(
 
     keras_model = tf.keras.models.load_model(model_path, safe_mode=False)
     pred = keras_model.predict({"features": features[None, ...]}, verbose=0)[0]
+    pred = fade_out_tail(pred, manifest["sample_rate"], post_fade_ms)
+    if post_rms_normalize:
+        target_rms = meta.get("rms_target")
+        if target_rms is None:
+            target_rms = rms_level(target)
+        pred = match_rms(pred, float(target_rms))
 
     os.makedirs(output_dir, exist_ok=True)
     stem = f"{phrase}_{mode}"
@@ -183,6 +225,14 @@ def run_validation(
         interpreter.invoke()
         output_details = interpreter.get_output_details()
         tflite_pred = interpreter.get_tensor(output_details[0]["index"])[0]
+        tflite_pred = fade_out_tail(
+            tflite_pred, manifest["sample_rate"], post_fade_ms
+        )
+        if post_rms_normalize:
+            target_rms = meta.get("rms_target")
+            if target_rms is None:
+                target_rms = rms_level(target)
+            tflite_pred = match_rms(tflite_pred, float(target_rms))
         tflite_path_out = os.path.join(output_dir, f"{stem}_pred_tflite.wav")
         tflite_pcm = np.clip(
             np.round(tflite_pred * 32767.0), -32768, 32767
@@ -201,6 +251,117 @@ def run_validation(
     }
 
 
+def run_postulate(
+    manifest_path,
+    model_path,
+    tflite_path,
+    phrase,
+    hint_stride,
+    output_dir,
+    vocab_dir=None,
+    phonemes=None,
+    mode="full",
+    post_fade_ms=20.0,
+    post_rms_normalize=True,
+):
+    manifest = load_manifest(manifest_path)
+    run_id = f"{phrase}_{int(time())}"
+    run_dir = os.path.join(output_dir, run_id)
+    os.makedirs(run_dir, exist_ok=True)
+    assets = generate_assets(phrase, manifest, phonemes=phonemes, output_dir=run_dir)
+    meta = dict(assets)
+    meta["phrase"] = phrase
+
+    word_to_id = None
+    phoneme_vocab = None
+    word_known = False
+    if vocab_dir:
+        word_path = os.path.join(vocab_dir, "word_to_id.json")
+        phoneme_path = os.path.join(vocab_dir, "phoneme_vocab.json")
+        if os.path.exists(word_path):
+            with open(word_path, "r", encoding="ascii") as handle:
+                word_to_id = json.load(handle)
+        if os.path.exists(phoneme_path):
+            with open(phoneme_path, "r", encoding="ascii") as handle:
+                phoneme_vocab = json.load(handle)
+        if word_to_id is not None:
+            word_known = phrase in word_to_id
+
+    features = build_features(
+        meta,
+        manifest,
+        hint_stride,
+        mode=mode,
+        word_to_id=word_to_id,
+        phoneme_vocab=phoneme_vocab,
+    )
+    target = load_target_wave(meta)
+
+    keras_model = tf.keras.models.load_model(model_path, safe_mode=False)
+    pred = keras_model.predict({"features": features[None, ...]}, verbose=0)[0]
+    pred = fade_out_tail(pred, manifest["sample_rate"], post_fade_ms)
+    if post_rms_normalize:
+        target_rms = meta.get("rms_target")
+        if target_rms is None:
+            target_rms = rms_level(target)
+        pred = match_rms(pred, float(target_rms))
+
+    stem = f"{phrase}_{mode}"
+    pred_path = os.path.join(run_dir, f"{stem}_pred.wav")
+    target_path = meta["target_wav"]
+
+    pred_pcm = np.clip(np.round(pred * 32767.0), -32768, 32767).astype(np.int16)
+    write_pcm16_mono(pred_path, manifest["sample_rate"], pred_pcm)
+
+    stats = similarity_stats(pred, target)
+
+    tflite_pred = None
+    tflite_path_out = None
+    tflite_stats = None
+    if os.path.exists(tflite_path):
+        litert_interpreter, _ = get_litert_interpreter()
+        if litert_interpreter is not None:
+            interpreter = litert_interpreter.Interpreter(model_path=tflite_path)
+        else:
+            interpreter = tf.lite.Interpreter(model_path=tflite_path)
+        interpreter.allocate_tensors()
+        input_details = interpreter.get_input_details()
+        for detail in input_details:
+            name = detail["name"]
+            if "features" in name:
+                interpreter.set_tensor(
+                    detail["index"], features[None, ...].astype(np.float32)
+                )
+        interpreter.invoke()
+        output_details = interpreter.get_output_details()
+        tflite_pred = interpreter.get_tensor(output_details[0]["index"])[0]
+        tflite_pred = fade_out_tail(
+            tflite_pred, manifest["sample_rate"], post_fade_ms
+        )
+        if post_rms_normalize:
+            target_rms = meta.get("rms_target")
+            if target_rms is None:
+                target_rms = rms_level(target)
+            tflite_pred = match_rms(tflite_pred, float(target_rms))
+        tflite_path_out = os.path.join(run_dir, f"{stem}_pred_tflite.wav")
+        tflite_pcm = np.clip(
+            np.round(tflite_pred * 32767.0), -32768, 32767
+        ).astype(np.int16)
+        write_pcm16_mono(tflite_path_out, manifest["sample_rate"], tflite_pcm)
+        tflite_stats = similarity_stats(tflite_pred, target)
+
+    return {
+        "phrase": phrase,
+        "mode": mode,
+        "word_known": word_known,
+        "target_path": target_path,
+        "keras_path": pred_path,
+        "keras_stats": stats,
+        "tflite_path": tflite_path_out,
+        "tflite_stats": tflite_stats,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Validate a phrase output.")
     parser.add_argument("--manifest", default="data/manifest.json")
@@ -210,6 +371,9 @@ def main():
     parser.add_argument("--mode", default="full")
     parser.add_argument("--hint-stride", type=int, default=4)
     parser.add_argument("--output-dir", default="artifacts/validate")
+    parser.add_argument("--post-fade-ms", type=float, default=20.0)
+    parser.add_argument("--post-rms-normalize", action="store_true")
+    parser.add_argument("--no-post-rms-normalize", action="store_true")
     parser.add_argument("--no-play", action="store_true")
     args = parser.parse_args()
 
@@ -221,6 +385,10 @@ def main():
         args.hint_stride,
         args.output_dir,
         mode=args.mode,
+        post_fade_ms=args.post_fade_ms,
+        post_rms_normalize=(
+            not args.no_post_rms_normalize or args.post_rms_normalize
+        ),
     )
 
     stats = result["keras_stats"]

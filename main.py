@@ -46,8 +46,11 @@ def main():
     train_parser.add_argument("--epochs", default="100")
     train_parser.add_argument("--batch-size", default="2")
     train_parser.add_argument("--hint-stride", default="4")
+    train_parser.add_argument("--hint-scale", default="1.0")
+    train_parser.add_argument("--disable-hints", action="store_true")
     train_parser.add_argument("--output-dir", default="artifacts/reconstruct")
     train_parser.add_argument("--run-id", default=None)
+    train_parser.add_argument("--phrases", nargs="*", default=None)
 
     eval_parser = subparsers.add_parser("eval", help="Evaluate reconstruction model.")
     eval_parser.add_argument("--manifest", default="data/manifest.json")
@@ -70,6 +73,8 @@ def main():
     build_parser.add_argument("--epochs", default="100")
     build_parser.add_argument("--batch-size", default="2")
     build_parser.add_argument("--hint-stride", default="4")
+    build_parser.add_argument("--hint-scale", default="1.0")
+    build_parser.add_argument("--disable-hints", action="store_true")
     build_parser.add_argument("--output-dir", default="artifacts/reconstruct")
     build_parser.add_argument("--demo-output", default="html/tflite_demo.html")
     build_parser.add_argument("--run-id", default=None)
@@ -131,11 +136,17 @@ def main():
             args.batch_size,
             "--hint-stride",
             args.hint_stride,
+            "--hint-scale",
+            args.hint_scale,
             "--output-dir",
             args.output_dir,
         ] + extra
+        if args.disable_hints:
+            script_args.append("--disable-hints")
         if args.run_id:
             script_args += ["--run-id", args.run_id]
+        if args.phrases:
+            script_args += ["--phrases", *args.phrases]
         run_script(script, script_args)
         return
 
@@ -195,11 +206,17 @@ def main():
             args.batch_size,
             "--hint-stride",
             args.hint_stride,
+            "--hint-scale",
+            args.hint_scale,
             "--output-dir",
             args.output_dir,
         ]
+        if args.disable_hints:
+            train_args.append("--disable-hints")
         if args.run_id:
             train_args += ["--run-id", args.run_id]
+        if args.phrases:
+            train_args += ["--phrases", *args.phrases]
         run_script(train_script, train_args)
 
         tflite_script = os.path.join(root, "scripts", "convert_tflite.py")

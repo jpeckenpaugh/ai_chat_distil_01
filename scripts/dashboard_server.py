@@ -2,15 +2,23 @@
 import argparse
 import json
 import os
+import sys
+import subprocess
 import urllib.parse
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from subprocess import Popen
+from time import time
 
-from validate_phrase import run_validation
+from validate_phrase import run_validation, run_postulate
+from add_word import add_word
 
 
 def read_json(path):
-    with open(path, "r", encoding="ascii") as handle:
-        return json.load(handle)
+    try:
+        with open(path, "r", encoding="ascii") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return {}
 
 
 def list_runs(base_dir):
@@ -27,11 +35,68 @@ def list_runs(base_dir):
     return runs
 
 
+def file_size(path):
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return None
+
+
+def dir_size(path):
+    total = 0
+    for root, _, files in os.walk(path):
+        for name in files:
+            file_path = os.path.join(root, name)
+            try:
+                total += os.path.getsize(file_path)
+            except OSError:
+                pass
+    return total
+
+
+def assets_stats(manifest_path):
+    manifest = read_json(manifest_path)
+    if not manifest or "phrases" not in manifest:
+        return {}
+    phrases = {}
+    for phrase, meta in manifest["phrases"].items():
+        items = {
+            "target_wav": file_size(meta.get("target_wav", "")),
+            "target_npy": file_size(meta.get("target_npy", "")),
+            "derived_int16": file_size(meta.get("derived_int16_npy", "")),
+            "phonemes": file_size(meta.get("phonemes_path", "")),
+        }
+        hints = meta.get("hints_int16_npy", {})
+        for name, path in hints.items():
+            items[f"hint_{name}"] = file_size(path)
+        total = sum(size for size in items.values() if size is not None)
+        phrases[phrase] = {"total_bytes": total, "items": items}
+    return phrases
+
+
 def list_models(base_dir):
     models = []
+    if not os.path.isdir(base_dir):
+        return models
     if os.path.exists(os.path.join(base_dir, "model.keras")):
+        run_meta = os.path.join(base_dir, "run.json")
+        run_data = read_json(run_meta) if os.path.exists(run_meta) else None
+        tflite_path = os.path.join(base_dir, "model.tflite")
         models.append(
-            {"id": "root", "keras": os.path.join(base_dir, "model.keras"), "dir": base_dir}
+            {
+                "id": "root",
+                "keras": os.path.join(base_dir, "model.keras"),
+                "tflite": tflite_path,
+                "tflite_exists": os.path.exists(tflite_path),
+                "saved_model": os.path.join(base_dir, "saved_model"),
+                "dir": base_dir,
+                "run": run_data,
+                "sizes": {
+                    "keras": file_size(os.path.join(base_dir, "model.keras")),
+                    "tflite": file_size(tflite_path),
+                    "saved_model": dir_size(os.path.join(base_dir, "saved_model")),
+                },
+            }
         )
     for entry in os.listdir(base_dir):
         run_dir = os.path.join(base_dir, entry)
@@ -39,15 +104,191 @@ def list_models(base_dir):
             continue
         model_path = os.path.join(run_dir, "model.keras")
         if os.path.exists(model_path):
+            run_meta = os.path.join(run_dir, "run.json")
+            run_data = read_json(run_meta) if os.path.exists(run_meta) else None
+            tflite_path = os.path.join(run_dir, "model.tflite")
             models.append(
-                {"id": entry, "keras": model_path, "dir": run_dir}
+                {
+                    "id": entry,
+                    "keras": model_path,
+                    "tflite": tflite_path,
+                    "tflite_exists": os.path.exists(tflite_path),
+                    "saved_model": os.path.join(run_dir, "saved_model"),
+                    "dir": run_dir,
+                    "run": run_data,
+                    "sizes": {
+                        "keras": file_size(model_path),
+                        "tflite": file_size(tflite_path),
+                        "saved_model": dir_size(os.path.join(run_dir, "saved_model")),
+                    },
+                }
             )
     return models
+
+
+def convert_model(model_id):
+    models = list_models("artifacts/reconstruct")
+    model = next((m for m in models if m["id"] == model_id), None)
+    if not model:
+        return {"error": "model not found"}
+    saved_model = os.path.join(model["dir"], "saved_model")
+    output = os.path.join(model["dir"], "model.tflite")
+    cmd = [
+        sys.executable,
+        os.path.join(os.path.dirname(__file__), "..", "scripts", "convert_tflite.py"),
+        "--manifest",
+        "data/manifest.json",
+        "--saved-model",
+        saved_model,
+        "--output",
+        output,
+    ]
+    process = Popen(
+        cmd,
+        cwd=os.path.join(os.path.dirname(__file__), ".."),
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return {"id": model_id, "pid": process.pid, "output": output}
+
+
+def ensure_dir(path):
+    os.makedirs(path, exist_ok=True)
+
+
+def job_path(job_id):
+    return os.path.join("artifacts/train_jobs", f"{job_id}.json")
+
+
+def save_job(job_id, payload):
+    ensure_dir("artifacts/train_jobs")
+    with open(job_path(job_id), "w", encoding="ascii") as handle:
+        json.dump(payload, handle, indent=2, sort_keys=True)
+
+
+def load_job(job_id):
+    path = job_path(job_id)
+    if not os.path.exists(path):
+        return None
+    return read_json(path)
+
+
+def is_running(pid):
+    if pid is None:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def run_training(payload):
+    run_id = payload.get("run_id") or f"run_{int(time())}"
+    epochs = str(payload.get("epochs", 100))
+    batch_size = str(payload.get("batch_size", 2))
+    hint_stride = str(payload.get("hint_stride", 4))
+    hint_scale = str(payload.get("hint_scale", 1.0))
+    disable_hints = bool(payload.get("disable_hints"))
+    phrases = payload.get("phrases") or []
+
+    log_path = os.path.join("artifacts/train_jobs", f"{run_id}.log")
+    ensure_dir("artifacts/train_jobs")
+    log_handle = open(log_path, "w", encoding="utf-8")
+
+    cmd = [
+        sys.executable,
+        os.path.join(os.path.dirname(__file__), "..", "main.py"),
+        "train",
+        "--epochs",
+        epochs,
+        "--batch-size",
+        batch_size,
+        "--hint-stride",
+        hint_stride,
+        "--hint-scale",
+        hint_scale,
+        "--run-id",
+        run_id,
+    ]
+    if disable_hints:
+        cmd.append("--disable-hints")
+    if phrases:
+        cmd += ["--phrases", *phrases]
+
+    process = Popen(
+        cmd,
+        cwd=os.path.join(os.path.dirname(__file__), ".."),
+        stdout=log_handle,
+        stderr=log_handle,
+    )
+    job = {
+        "id": run_id,
+        "pid": process.pid,
+        "log_path": log_path,
+        "command": cmd,
+        "start_time": int(time()),
+        "phrases": phrases,
+        "disable_hints": disable_hints,
+    }
+    save_job(run_id, job)
+    return job
+
+
+def flush_cache():
+    removed = []
+    targets = [
+        "data",
+        "artifacts/reconstruct",
+        "artifacts/validate",
+        "artifacts/train_jobs",
+    ]
+    for path in targets:
+        if not os.path.exists(path):
+            continue
+        if os.path.isdir(path):
+            for root, dirs, files in os.walk(path, topdown=False):
+                for name in files:
+                    try:
+                        os.remove(os.path.join(root, name))
+                    except OSError:
+                        pass
+                for name in dirs:
+                    try:
+                        os.rmdir(os.path.join(root, name))
+                    except OSError:
+                        pass
+            try:
+                os.rmdir(path)
+            except OSError:
+                pass
+        else:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+        removed.append(path)
+    ensure_dir("data")
+    manifest_path = os.path.join("data", "manifest.json")
+    empty_manifest = {
+        "sample_rate": 24000,
+        "target_seconds": 1.0,
+        "voice": "Samantha",
+        "rate": 180,
+        "trim_threshold": 0.02,
+        "hint_stride": 4,
+        "phrases": {},
+    }
+    with open(manifest_path, "w", encoding="ascii") as handle:
+        json.dump(empty_manifest, handle, indent=2, sort_keys=True)
+    return removed
 
 
 ALLOWED_FILE_PREFIXES = [
     os.path.realpath("data/targets"),
     os.path.realpath("artifacts/validate"),
+    os.path.realpath("artifacts/train_jobs"),
+    os.path.realpath("artifacts/postulate"),
 ]
 
 
@@ -66,11 +307,55 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self.path = "/dashboard.html"
             return super().do_GET()
         if parsed.path == "/api/manifest":
-            return self._send_json(read_json("data/manifest.json"))
+            manifest = read_json("data/manifest.json")
+            if not manifest:
+                manifest = {"phrases": {}}
+            return self._send_json(manifest)
+        if parsed.path == "/api/assets":
+            return self._send_json(assets_stats("data/manifest.json"))
         if parsed.path == "/api/models":
             return self._send_json(list_models("artifacts/reconstruct"))
         if parsed.path == "/api/runs":
             return self._send_json(list_runs("artifacts/reconstruct"))
+        if parsed.path == "/api/train-status":
+            params = urllib.parse.parse_qs(parsed.query)
+            job_id = params.get("job_id", [None])[0]
+            if not job_id:
+                return self._send_json({"error": "missing job_id"}, code=400)
+            job = load_job(job_id)
+            if not job:
+                return self._send_json({"error": "job not found"}, code=404)
+            job["running"] = is_running(job.get("pid"))
+            return self._send_json(job)
+        if parsed.path == "/api/train-log":
+            params = urllib.parse.parse_qs(parsed.query)
+            job_id = params.get("job_id", [None])[0]
+            if not job_id:
+                return self._send_json({"error": "missing job_id"}, code=400)
+            job = load_job(job_id)
+            if not job:
+                return self._send_json({"error": "job not found"}, code=404)
+            log_path = job.get("log_path")
+            max_bytes = int(params.get("max_bytes", [10000])[0])
+            log_text = ""
+            if log_path and os.path.exists(log_path):
+                with open(log_path, "rb") as handle:
+                    handle.seek(0, os.SEEK_END)
+                    size = handle.tell()
+                    handle.seek(max(0, size - max_bytes))
+                    log_text = handle.read().decode("utf-8", errors="replace")
+            running = is_running(job.get("pid"))
+            run_meta = None
+            run_path = os.path.join("artifacts/reconstruct", job_id, "run.json")
+            if os.path.exists(run_path):
+                run_meta = read_json(run_path)
+            payload = {
+                "id": job_id,
+                "running": running,
+                "log": log_text,
+                "run_meta": run_meta,
+            }
+            return self._send_json(payload)
         if parsed.path == "/api/file":
             params = urllib.parse.parse_qs(parsed.query)
             rel_path = params.get("path", [None])[0]
@@ -87,6 +372,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             params = urllib.parse.parse_qs(parsed.query)
             phrase = params.get("phrase", ["hello"])[0]
             mode = params.get("mode", ["full"])[0]
+            post_fade_ms = float(params.get("post_fade_ms", ["20.0"])[0])
+            post_rms = params.get("post_rms", ["1"])[0] != "0"
             model_id = params.get("model_id", ["root"])[0]
             models = list_models("artifacts/reconstruct")
             model = next((m for m in models if m["id"] == model_id), None)
@@ -101,9 +388,93 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 4,
                 "artifacts/validate",
                 mode=mode,
+                post_fade_ms=post_fade_ms,
+                post_rms_normalize=post_rms,
             )
             return self._send_json(result)
         return super().do_GET()
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/train":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                return self._send_json({"error": "invalid json"}, code=400)
+            job = run_training(payload)
+            return self._send_json(job, code=201)
+        if parsed.path == "/api/flush":
+            removed = flush_cache()
+            return self._send_json({"removed": removed}, code=200)
+        if parsed.path == "/api/word":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                return self._send_json({"error": "invalid json"}, code=400)
+            word = payload.get("word", "").strip().lower()
+            phonemes = payload.get("phonemes") or None
+            if not word:
+                return self._send_json({"error": "missing word"}, code=400)
+            try:
+                result = add_word("data/manifest.json", word, phonemes=phonemes)
+            except Exception as exc:
+                return self._send_json({"error": str(exc)}, code=500)
+            return self._send_json({"word": word, "assets": result}, code=201)
+        if parsed.path == "/api/postulate":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                return self._send_json({"error": "invalid json"}, code=400)
+            word = payload.get("word", "").strip().lower()
+            phonemes = payload.get("phonemes") or None
+            model_id = payload.get("model_id", "root")
+            mode = payload.get("mode", "full")
+            post_fade_ms = float(payload.get("post_fade_ms", 20.0))
+            post_rms = bool(payload.get("post_rms", True))
+            if not word:
+                return self._send_json({"error": "missing word"}, code=400)
+            models = list_models("artifacts/reconstruct")
+            model = next((m for m in models if m["id"] == model_id), None)
+            if not model:
+                return self._send_json({"error": "model not found"}, code=404)
+            try:
+                result = run_postulate(
+                    "data/manifest.json",
+                    model["keras"],
+                    model["tflite"],
+                    word,
+                    4,
+                    "artifacts/postulate",
+                    vocab_dir=model["dir"],
+                    phonemes=phonemes,
+                    mode=mode,
+                    post_fade_ms=post_fade_ms,
+                    post_rms_normalize=post_rms,
+                )
+            except Exception as exc:
+                return self._send_json({"error": str(exc)}, code=500)
+            return self._send_json(result, code=201)
+        if parsed.path == "/api/convert":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                return self._send_json({"error": "invalid json"}, code=400)
+            model_id = payload.get("model_id")
+            if not model_id:
+                return self._send_json({"error": "missing model_id"}, code=400)
+            result = convert_model(model_id)
+            if result.get("error"):
+                return self._send_json(result, code=404)
+            return self._send_json(result, code=201)
+        return self._send_json({"error": "not found"}, code=404)
 
     def _send_json(self, payload, code=200):
         data = json.dumps(payload, indent=2).encode("utf-8")

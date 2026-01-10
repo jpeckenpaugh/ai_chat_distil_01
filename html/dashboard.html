@@ -81,6 +81,50 @@
         width: 100%;
         margin-top: 8px;
       }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(20, 18, 14, 0.6);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .overlay.active {
+        display: flex;
+      }
+      .modal {
+        background: var(--panel);
+        border-radius: 16px;
+        padding: 20px;
+        max-width: 520px;
+        width: 100%;
+        box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
+      }
+      .modal.large {
+        max-width: 860px;
+        width: min(90vw, 860px);
+      }
+      .modal h3 {
+        margin: 0 0 12px;
+      }
+      .modal button {
+        background: #433b2e;
+      }
+      .detail-list {
+        display: grid;
+        gap: 6px;
+        font-family: "SF Mono", "Menlo", monospace;
+        font-size: 0.9rem;
+      }
+      pre {
+        background: #f5efe3;
+        padding: 12px;
+        border-radius: 10px;
+        max-height: 260px;
+        overflow: auto;
+        font-size: 0.85rem;
+      }
     </style>
   </head>
   <body>
@@ -88,9 +132,21 @@
       <h1>Closed-System Dashboard</h1>
       <div class="grid">
         <section class="panel">
-          <h2>Assets</h2>
+          <h2>Words</h2>
           <div class="status" id="assetsStatus">Loading...</div>
           <div id="assetsList"></div>
+          <div class="row" style="margin-top: 12px;">
+            <label for="newWord">Add word</label>
+            <input id="newWord" type="text" placeholder="hello" />
+          </div>
+          <div class="row">
+            <label for="newPhonemes">Phonemes (optional)</label>
+            <input id="newPhonemes" type="text" placeholder="HH AH0 L OW1" />
+          </div>
+          <div class="row">
+            <button id="addWordBtn">Add word</button>
+          </div>
+          <div class="status" id="addWordStatus"></div>
         </section>
         <section class="panel">
           <h2>Models</h2>
@@ -119,14 +175,129 @@
             </select>
           </div>
           <div class="row">
+            <label for="validateCleanup">Post cleanup</label>
+            <input id="validateCleanup" type="checkbox" checked />
+          </div>
+          <div class="row">
+            <label for="validateRms">RMS normalize</label>
+            <input id="validateRms" type="checkbox" checked />
+          </div>
+          <div class="row">
             <button id="runBtn">Run validation</button>
           </div>
           <div class="status" id="validateStatus">Idle.</div>
           <div id="metrics"></div>
           <div id="audioOutputs"></div>
         </section>
+        <section class="panel">
+          <h2>Postulate</h2>
+          <div class="row">
+            <label for="postulateWord">Word</label>
+            <input id="postulateWord" type="text" placeholder="postulate" />
+          </div>
+          <div class="row">
+            <label for="postulatePhonemes">Phonemes (optional)</label>
+            <input id="postulatePhonemes" type="text" placeholder="P AA1 S CH AH0 L EY2 T" />
+          </div>
+          <div class="row">
+            <label for="postulateModel">Model</label>
+            <select id="postulateModel"></select>
+          </div>
+          <div class="row">
+            <label for="postulateMode">Mode</label>
+            <select id="postulateMode">
+              <option value="full">full</option>
+              <option value="no_hints">no_hints</option>
+              <option value="no_derived">no_derived</option>
+              <option value="no_word">no_word</option>
+              <option value="no_phonemes">no_phonemes</option>
+              <option value="word_only">word_only</option>
+            </select>
+          </div>
+          <div class="row">
+            <label for="postulateCleanup">Post cleanup</label>
+            <input id="postulateCleanup" type="checkbox" checked />
+          </div>
+          <div class="row">
+            <label for="postulateRms">RMS normalize</label>
+            <input id="postulateRms" type="checkbox" checked />
+          </div>
+          <div class="row">
+            <button id="postulateBtn">Run postulate</button>
+          </div>
+          <div class="status" id="postulateStatus">Idle.</div>
+          <div id="postulateMetrics"></div>
+          <div id="postulateAudio"></div>
+        </section>
+        <section class="panel">
+          <h2>Training</h2>
+          <div class="row">
+            <label for="trainPhrases">Phrases</label>
+            <select id="trainPhrases" multiple></select>
+          </div>
+          <div class="row">
+            <button id="selectAllWords">Select all</button>
+          </div>
+          <div class="row">
+            <label for="trainEpochs">Epochs</label>
+            <select id="trainEpochs">
+              <option value="100">100</option>
+              <option value="500">500</option>
+              <option value="1000">1000</option>
+            </select>
+          </div>
+          <div class="row">
+            <label for="trainHintScale">Hint scale</label>
+            <select id="trainHintScale">
+              <option value="1.0">1.0</option>
+              <option value="0.5">0.5</option>
+              <option value="0.2">0.2</option>
+              <option value="0.1">0.1</option>
+              <option value="0.0">0.0</option>
+            </select>
+          </div>
+          <div class="row">
+            <label for="disableHints">Disable hints</label>
+            <input id="disableHints" type="checkbox" />
+          </div>
+          <div class="row">
+            <label for="trainRunId">Run ID</label>
+            <input id="trainRunId" type="text" placeholder="run_1000e" />
+          </div>
+          <div class="row">
+            <button id="trainBtn">Start training</button>
+          </div>
+          <div class="status" id="trainStatus">Idle.</div>
+          <div class="status" id="trainLog"></div>
+        </section>
+        <section class="panel">
+          <h2>Maintenance</h2>
+          <div class="row">
+            <button id="flushBtn">Flush cache</button>
+          </div>
+          <div class="status" id="flushStatus">Idle.</div>
+        </section>
       </div>
     </main>
+    <div class="overlay" id="wordOverlay">
+      <div class="modal">
+        <h3 id="wordTitle">Word</h3>
+        <div class="detail-list" id="wordDetails"></div>
+        <div class="row" style="margin-top: 14px;">
+          <button id="closeOverlay">Close</button>
+        </div>
+      </div>
+    </div>
+    <div class="overlay" id="trainOverlay">
+      <div class="modal large">
+        <h3>Training log</h3>
+        <div class="detail-list" id="trainMeta"></div>
+        <pre id="trainOutput">Waiting for logs...</pre>
+        <div class="row" style="margin-top: 14px;">
+          <button id="closeTrainOverlay">Close</button>
+        </div>
+      </div>
+    </div>
 
     <script>
       const assetsStatus = document.getElementById("assetsStatus");
@@ -136,23 +307,112 @@
       const phraseSelect = document.getElementById("phraseSelect");
       const modelSelect = document.getElementById("modelSelect");
       const modeSelect = document.getElementById("modeSelect");
+      const validateCleanup = document.getElementById("validateCleanup");
+      const validateRms = document.getElementById("validateRms");
       const runBtn = document.getElementById("runBtn");
       const validateStatus = document.getElementById("validateStatus");
       const metrics = document.getElementById("metrics");
       const audioOutputs = document.getElementById("audioOutputs");
+      const newWord = document.getElementById("newWord");
+      const newPhonemes = document.getElementById("newPhonemes");
+      const addWordBtn = document.getElementById("addWordBtn");
+      const addWordStatus = document.getElementById("addWordStatus");
+      const trainPhrases = document.getElementById("trainPhrases");
+      const trainEpochs = document.getElementById("trainEpochs");
+      const trainRunId = document.getElementById("trainRunId");
+      const trainHintScale = document.getElementById("trainHintScale");
+      const disableHints = document.getElementById("disableHints");
+      const trainBtn = document.getElementById("trainBtn");
+      const trainStatus = document.getElementById("trainStatus");
+      const trainLog = document.getElementById("trainLog");
+      const selectAllWords = document.getElementById("selectAllWords");
+      const flushBtn = document.getElementById("flushBtn");
+      const flushStatus = document.getElementById("flushStatus");
+      const wordOverlay = document.getElementById("wordOverlay");
+      const wordTitle = document.getElementById("wordTitle");
+      const wordDetails = document.getElementById("wordDetails");
+      const closeOverlay = document.getElementById("closeOverlay");
+      const trainOverlay = document.getElementById("trainOverlay");
+      const trainOutput = document.getElementById("trainOutput");
+      const trainMeta = document.getElementById("trainMeta");
+      const closeTrainOverlay = document.getElementById("closeTrainOverlay");
+      const postulateWord = document.getElementById("postulateWord");
+      const postulatePhonemes = document.getElementById("postulatePhonemes");
+      const postulateModel = document.getElementById("postulateModel");
+      const postulateMode = document.getElementById("postulateMode");
+      const postulateCleanup = document.getElementById("postulateCleanup");
+      const postulateRms = document.getElementById("postulateRms");
+      const postulateBtn = document.getElementById("postulateBtn");
+      const postulateStatus = document.getElementById("postulateStatus");
+      const postulateMetrics = document.getElementById("postulateMetrics");
+      const postulateAudio = document.getElementById("postulateAudio");
+
+      let manifestCache = null;
+      let assetsCache = null;
+      let trainPoll = null;
+      let activeJobId = null;
+      let runIdAuto = true;
 
       async function loadManifest() {
         const res = await fetch("/api/manifest");
         const data = await res.json();
+        manifestCache = data;
         assetsStatus.textContent = `Phrases: ${Object.keys(data.phrases).length}`;
         assetsList.textContent = Object.keys(data.phrases).join(", ");
         phraseSelect.innerHTML = "";
+        trainPhrases.innerHTML = "";
         Object.keys(data.phrases).forEach((phrase) => {
           const option = document.createElement("option");
           option.value = phrase;
           option.textContent = phrase;
           phraseSelect.appendChild(option);
+          const trainOption = document.createElement("option");
+          trainOption.value = phrase;
+          trainOption.textContent = phrase;
+          trainPhrases.appendChild(trainOption);
         });
+        updateRunId();
+      }
+
+      async function loadAssets() {
+        const res = await fetch("/api/assets");
+        const data = await res.json();
+        assetsCache = data;
+        assetsList.innerHTML = "";
+        Object.entries(data).forEach(([phrase, info]) => {
+          const div = document.createElement("div");
+          const kb = (info.total_bytes / 1024).toFixed(1);
+          div.textContent = `${phrase}: ${kb} KB`;
+          div.style.cursor = "pointer";
+          div.addEventListener("click", () => showWordDetails(phrase));
+          assetsList.appendChild(div);
+        });
+      }
+
+      async function addWord() {
+        addWordStatus.textContent = "Adding...";
+        const word = newWord.value.trim().toLowerCase();
+        const phonemeText = newPhonemes.value.trim();
+        const phonemes = phonemeText ? phonemeText.split(/\s+/) : null;
+        if (!word) {
+          addWordStatus.textContent = "Enter a word.";
+          return;
+        }
+        const res = await fetch("/api/word", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ word, phonemes })
+        });
+        const data = await res.json();
+        if (data.error) {
+          addWordStatus.textContent = data.error;
+          return;
+        }
+        addWordStatus.textContent = `Added: ${data.word}`;
+        newWord.value = "";
+        newPhonemes.value = "";
+        await loadManifest();
+        await loadAssets();
       }
 
       async function loadModels() {
@@ -161,15 +421,57 @@
         modelsStatus.textContent = `${data.length} models`;
         modelsList.innerHTML = "";
         modelSelect.innerHTML = "";
+        postulateModel.innerHTML = "";
         data.forEach((model) => {
           const li = document.createElement("li");
-          li.textContent = model.id;
+          const kerasKb = model.sizes?.keras ? (model.sizes.keras / 1024).toFixed(1) : "n/a";
+          const tfliteKb = model.sizes?.tflite ? (model.sizes.tflite / 1024).toFixed(1) : "n/a";
+          const epochs = model.run?.epochs ?? "n/a";
+          const trainSec = model.run?.train_seconds ? model.run.train_seconds.toFixed(1) : "n/a";
+          const summary = document.createElement("span");
+          summary.textContent = `${model.id} | keras ${kerasKb} KB | tflite ${tfliteKb} KB | epochs ${epochs} | train ${trainSec}s`;
+          li.appendChild(summary);
+          if (!model.tflite_exists) {
+            const button = document.createElement("button");
+            button.textContent = "Generate";
+            button.style.marginLeft = "10px";
+            button.addEventListener("click", () => convertModel(model.id, button));
+            li.appendChild(button);
+          }
           modelsList.appendChild(li);
           const option = document.createElement("option");
           option.value = model.id;
           option.textContent = model.id;
           modelSelect.appendChild(option);
+          const postOption = document.createElement("option");
+          postOption.value = model.id;
+          postOption.textContent = model.id;
+          postulateModel.appendChild(postOption);
         });
+      }
+
+      async function convertModel(modelId, button) {
+        if (button) {
+          button.disabled = true;
+          button.textContent = "Generating...";
+        }
+        modelsStatus.textContent = `Generating tflite for ${modelId}...`;
+        const res = await fetch("/api/convert", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model_id: modelId })
+        });
+        const data = await res.json();
+        if (data.error) {
+          modelsStatus.textContent = data.error;
+          if (button) {
+            button.disabled = false;
+            button.textContent = "Generate";
+          }
+          return;
+        }
+        modelsStatus.textContent = `Generating tflite for ${modelId} (pid ${data.pid})`;
+        setTimeout(loadModels, 2000);
       }
 
       async function runValidation() {
@@ -179,7 +481,11 @@
         const phrase = phraseSelect.value;
         const modelId = modelSelect.value;
         const mode = modeSelect.value;
-        const res = await fetch(`/api/validate?phrase=${phrase}&model_id=${modelId}&mode=${mode}`);
+        const postFadeMs = validateCleanup.checked ? 20.0 : 0.0;
+        const postRms = validateRms.checked ? 1 : 0;
+        const res = await fetch(
+          `/api/validate?phrase=${phrase}&model_id=${modelId}&mode=${mode}&post_fade_ms=${postFadeMs}&post_rms=${postRms}`
+        );
         const data = await res.json();
         if (data.error) {
           validateStatus.textContent = data.error;
@@ -218,9 +524,254 @@
         }
       }
 
+      async function runPostulate() {
+        postulateStatus.textContent = "Running...";
+        postulateMetrics.textContent = "";
+        postulateAudio.textContent = "";
+        const word = postulateWord.value.trim().toLowerCase();
+        const phonemeText = postulatePhonemes.value.trim();
+        const phonemes = phonemeText ? phonemeText.split(/\s+/) : null;
+        const modelId = postulateModel.value;
+        const mode = postulateMode.value;
+        const postFadeMs = postulateCleanup.checked ? 20.0 : 0.0;
+        const postRms = postulateRms.checked;
+        if (!word) {
+          postulateStatus.textContent = "Enter a word.";
+          return;
+        }
+        const res = await fetch("/api/postulate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            word,
+            phonemes,
+            model_id: modelId,
+            mode,
+            post_fade_ms: postFadeMs,
+            post_rms: postRms
+          })
+        });
+        const data = await res.json();
+        if (data.error) {
+          postulateStatus.textContent = data.error;
+          return;
+        }
+        postulateStatus.textContent = data.word_known ? "Done (known word)." : "Done (unseen word).";
+        const keras = data.keras_stats;
+        postulateMetrics.innerHTML = `
+          <div class="metric">keras mae: ${keras.mae.toFixed(6)}</div>
+          <div class="metric">keras mse: ${keras.mse.toFixed(6)}</div>
+          <div class="metric">keras corr: ${keras.corr.toFixed(6)}</div>
+        `;
+        if (data.tflite_stats) {
+          postulateMetrics.innerHTML += `
+            <div class="metric">tflite mae: ${data.tflite_stats.mae.toFixed(6)}</div>
+            <div class="metric">tflite mse: ${data.tflite_stats.mse.toFixed(6)}</div>
+            <div class="metric">tflite corr: ${data.tflite_stats.corr.toFixed(6)}</div>
+          `;
+        }
+        const targetAudio = document.createElement("audio");
+        targetAudio.controls = true;
+        targetAudio.src = `/api/file?path=${encodeURIComponent(data.target_path)}`;
+        const kerasAudio = document.createElement("audio");
+        kerasAudio.controls = true;
+        kerasAudio.src = `/api/file?path=${encodeURIComponent(data.keras_path)}`;
+        postulateAudio.appendChild(document.createTextNode("Target"));
+        postulateAudio.appendChild(targetAudio);
+        postulateAudio.appendChild(document.createTextNode("Keras"));
+        postulateAudio.appendChild(kerasAudio);
+        if (data.tflite_path) {
+          const tfliteAudio = document.createElement("audio");
+          tfliteAudio.controls = true;
+          tfliteAudio.src = `/api/file?path=${encodeURIComponent(data.tflite_path)}`;
+          postulateAudio.appendChild(document.createTextNode("TFLite"));
+          postulateAudio.appendChild(tfliteAudio);
+        }
+      }
+
+      async function startTraining() {
+        trainStatus.textContent = "Starting...";
+        trainLog.textContent = "";
+        const selected = Array.from(trainPhrases.selectedOptions).map((o) => o.value);
+        const payload = {
+          phrases: selected,
+          epochs: Number(trainEpochs.value),
+          hint_scale: Number(trainHintScale.value),
+          disable_hints: disableHints.checked,
+          run_id: trainRunId.value || null
+        };
+        const res = await fetch("/api/train", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.error) {
+          trainStatus.textContent = data.error;
+          return;
+        }
+        trainStatus.textContent = `Running: ${data.id}`;
+        trainLog.textContent = `Log: ${data.log_path}`;
+        openTrainOverlay(data.id);
+      }
+
+      function showWordDetails(word) {
+        if (!manifestCache || !assetsCache) {
+          return;
+        }
+        const meta = manifestCache.phrases[word];
+        const stats = assetsCache[word];
+        if (!meta || !stats) {
+          return;
+        }
+        wordTitle.textContent = word;
+        wordDetails.innerHTML = "";
+        const items = [
+          ["phonemes", (meta.phonemes || []).join(" ")],
+          ["target_wav", stats.items?.target_wav ?? "n/a"],
+          ["target_npy", stats.items?.target_npy ?? "n/a"],
+          ["derived_int16", stats.items?.derived_int16 ?? "n/a"],
+          ["phonemes_path", meta.phonemes_path || "n/a"],
+          ["hints", Object.keys(meta.hints_int16_npy || {}).join(", ") || "n/a"]
+        ];
+        items.forEach(([label, value]) => {
+          const row = document.createElement("div");
+          row.textContent = `${label}: ${value}`;
+          wordDetails.appendChild(row);
+        });
+        if (meta.target_wav) {
+          const audio = document.createElement("audio");
+          audio.controls = true;
+          audio.src = `/api/file?path=${encodeURIComponent(meta.target_wav)}`;
+          wordDetails.appendChild(document.createTextNode("target_wav audio:"));
+          wordDetails.appendChild(audio);
+        }
+        wordOverlay.classList.add("active");
+      }
+
+      function openTrainOverlay(jobId) {
+        activeJobId = jobId;
+        trainOutput.textContent = "Waiting for logs...";
+        trainMeta.textContent = "";
+        closeTrainOverlay.disabled = false;
+        trainOverlay.classList.add("active");
+        if (trainPoll) {
+          clearInterval(trainPoll);
+        }
+        trainPoll = setInterval(pollTrainLog, 1000);
+        pollTrainLog();
+      }
+
+      async function pollTrainLog() {
+        if (!activeJobId) {
+          return;
+        }
+        const res = await fetch(`/api/train-log?job_id=${activeJobId}&max_bytes=20000`);
+        const data = await res.json();
+        if (data.error) {
+          trainOutput.textContent = data.error;
+          return;
+        }
+        if (data.log) {
+          const lines = data.log.split("\n");
+          trainOutput.textContent = lines.reverse().join("\n");
+        } else {
+          trainOutput.textContent = "";
+        }
+        if (data.run_meta) {
+          const meta = data.run_meta;
+          trainMeta.innerHTML = `
+            <div>epochs: ${meta.epochs ?? "n/a"}</div>
+            <div>train_seconds: ${meta.train_seconds ? meta.train_seconds.toFixed(1) : "n/a"}</div>
+            <div>hint_scale: ${meta.hint_scale ?? "n/a"}</div>
+            <div>phrases: ${(meta.phrases || []).join(", ")}</div>
+          `;
+        }
+        if (!data.running) {
+          clearInterval(trainPoll);
+          trainPoll = null;
+        }
+      }
+
+      async function flushCache() {
+        const ok = window.confirm("Flush all models, words, and assets?");
+        if (!ok) {
+          return;
+        }
+        flushStatus.textContent = "Flushing...";
+        const res = await fetch("/api/flush", { method: "POST" });
+        const data = await res.json();
+        if (data.error) {
+          flushStatus.textContent = data.error;
+          return;
+        }
+        flushStatus.textContent = "Flushed.";
+        await loadManifest();
+        await loadAssets();
+        await loadModels();
+      }
+
       runBtn.addEventListener("click", runValidation);
+      postulateBtn.addEventListener("click", runPostulate);
+      addWordBtn.addEventListener("click", addWord);
+      selectAllWords.addEventListener("click", () => {
+        Array.from(trainPhrases.options).forEach((option) => {
+          option.selected = true;
+        });
+      });
+      trainBtn.addEventListener("click", startTraining);
+      flushBtn.addEventListener("click", flushCache);
+      closeOverlay.addEventListener("click", () => {
+        wordOverlay.classList.remove("active");
+      });
+      wordOverlay.addEventListener("click", (event) => {
+        if (event.target === wordOverlay) {
+          wordOverlay.classList.remove("active");
+        }
+      });
+      closeTrainOverlay.addEventListener("click", async () => {
+        trainOverlay.classList.remove("active");
+        if (trainPoll) {
+          clearInterval(trainPoll);
+          trainPoll = null;
+        }
+        activeJobId = null;
+        await loadModels();
+      });
+      trainOverlay.addEventListener("click", (event) => {
+        if (event.target === trainOverlay && !closeTrainOverlay.disabled) {
+          closeTrainOverlay.click();
+        }
+      });
+
+      function buildRunId() {
+        const selected = Array.from(trainPhrases.selectedOptions).map((o) => o.value);
+        const phrases = selected.length ? selected.join("-") : "all";
+        const epochs = trainEpochs.value;
+        const hint = disableHints.checked ? "nohints" : `h${trainHintScale.value}`;
+        return `run_${epochs}_${hint}_${phrases}`;
+      }
+
+      function updateRunId() {
+        if (!runIdAuto) {
+          return;
+        }
+        trainRunId.value = buildRunId();
+      }
+
+      trainRunId.addEventListener("input", () => {
+        runIdAuto = trainRunId.value.trim() === "";
+        if (runIdAuto) {
+          updateRunId();
+        }
+      });
+      trainEpochs.addEventListener("change", updateRunId);
+      trainHintScale.addEventListener("change", updateRunId);
+      disableHints.addEventListener("change", updateRunId);
+      trainPhrases.addEventListener("change", updateRunId);
 
       loadManifest();
+      loadAssets();
       loadModels();
     </script>
   </body>
