@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+venv/
+.venv/
+
+# Data and artifacts
+data/
+artifacts/
+
+# Audio assets
+*.wav
+*.aiff
+
+# OS
+.DS_Store

@@ -40,6 +40,7 @@ This task list follows the phases in `OVERVIEW.md` and focuses on:
 
 - [ ] Implement encoder + decoder architecture with FiLM conditioning.
 - [ ] Ensure all ops are TFLite compatible (avoid unsupported layers).
+- [ ] Keep the model capacity focused on the closed input/output domain (no open-vocab components).
 - [ ] Train Model G + Decoder D to convergence against gold targets.
 - [ ] Track multi-resolution STFT loss and waveform L1 (if used).
 - [ ] Export a SavedModel for Model G + Decoder D.
@@ -56,13 +57,16 @@ This task list follows the phases in `OVERVIEW.md` and focuses on:
 
 ---
 
-## Phase 5 - TFLite (LiteRT) conversion path
+## Phase 5 - TFLite (LiteRT 2.0) conversion path
 
 - [ ] Define a single inference entrypoint per mode (guided and blind).
 - [ ] Ensure model inputs are fixed-shape or use supported dynamic shapes.
-- [ ] Convert SavedModels to TFLite using `tf.lite.TFLiteConverter`.
+- [ ] Use `venv/bin/python` and `venv/bin/pip` for TensorFlow/LiteRT tooling.
+- [ ] Constrain the model to the widest available standard op set for web/mobile (built-in TFLite ops, no custom ops).
+- [ ] Convert SavedModels to TFLite using `tf.lite.TFLiteConverter` (LiteRT 2.0).
 - [ ] Validate TFLite outputs match SavedModel outputs within tolerance.
 - [ ] Document the runtime contract (input waveform format, phrase/style IDs).
+- [ ] Verify web deployment path for LiteRT 2.0 (model load, inference, and ops coverage).
 
 ---
 

@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Closed-System Phrase Probe</title>
+    <style>
+      :root {
+        --bg-1: #f6f2e9;
+        --bg-2: #e5f0f2;
+        --ink: #1e1e1a;
+        --muted: #5b5b50;
+        --accent: #b24c24;
+        --accent-2: #3d6b6f;
+        --card: #fffaf0;
+        --shadow: rgba(30, 30, 26, 0.18);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        font-family: "Tiempos Text", "Iowan Old Style", "Palatino Linotype", "Book Antiqua", serif;
+        color: var(--ink);
+        background: radial-gradient(120% 90% at 10% 10%, var(--bg-2), transparent),
+          radial-gradient(120% 100% at 90% 10%, #f8e7d2, transparent),
+          linear-gradient(180deg, var(--bg-1), #fffdf7 60%, #f7f4ec);
+      }
+
+      main {
+        max-width: 900px;
+        margin: 0 auto;
+        padding: 48px 24px 64px;
+      }
+
+      header {
+        display: grid;
+        gap: 12px;
+        margin-bottom: 32px;
+      }
+
+      h1 {
+        margin: 0;
+        font-size: clamp(2.2rem, 2.6vw + 1.6rem, 3.2rem);
+        letter-spacing: 0.02em;
+      }
+
+      p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 1.05rem;
+        max-width: 680px;
+      }
+
+      .panel {
+        background: var(--card);
+        border-radius: 20px;
+        padding: 28px;
+        box-shadow: 0 18px 40px var(--shadow);
+        display: grid;
+        gap: 24px;
+      }
+
+      .controls {
+        display: grid;
+        gap: 16px;
+      }
+
+      .row {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 12px;
+      }
+
+      label {
+        font-size: 0.9rem;
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+        color: var(--muted);
+      }
+
+      select,
+      input[type="range"],
+      input[type="text"] {
+        width: 100%;
+        margin-top: 6px;
+      }
+
+      select,
+      input[type="text"] {
+        padding: 10px 12px;
+        border-radius: 10px;
+        border: 1px solid #d9d1c5;
+        background: #fff;
+        font-size: 1rem;
+      }
+
+      .word-grid {
+        display: grid;
+        gap: 16px;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      }
+
+      button {
+        padding: 14px 18px;
+        border-radius: 999px;
+        border: none;
+        font-size: 1rem;
+        cursor: pointer;
+        transition: transform 0.2s ease, box-shadow 0.2s ease;
+      }
+
+      .say {
+        background: var(--accent);
+        color: #fff;
+        box-shadow: 0 10px 20px rgba(178, 76, 36, 0.3);
+      }
+
+      .say.secondary {
+        background: var(--accent-2);
+        box-shadow: 0 10px 20px rgba(61, 107, 111, 0.28);
+      }
+
+      button:active {
+        transform: translateY(2px);
+        box-shadow: none;
+      }
+
+      .status {
+        font-size: 0.95rem;
+        color: var(--muted);
+        min-height: 1.4em;
+      }
+
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: #f7ead7;
+        color: #5c3a23;
+        border-radius: 999px;
+        padding: 6px 12px;
+        font-size: 0.85rem;
+        text-transform: uppercase;
+        letter-spacing: 0.14em;
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        .panel {
+          animation: rise 0.6s ease;
+        }
+
+        @keyframes rise {
+          from {
+            transform: translateY(16px);
+            opacity: 0;
+          }
+          to {
+            transform: translateY(0);
+            opacity: 1;
+          }
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="badge">Web Speech Probe</span>
+        <h1>Closed-System Phrase Sampler</h1>
+        <p>
+          Tap a phrase to hear the current Web Speech API voice. Adjust rate and pitch
+          to capture the baseline variations for “hello” and “goodbye.”
+        </p>
+      </header>
+
+      <section class="panel">
+        <div class="controls">
+          <div class="row">
+            <div>
+              <label for="voiceSelect">Voice</label>
+              <select id="voiceSelect"></select>
+            </div>
+            <div>
+              <label for="rate">Rate</label>
+              <input id="rate" type="range" min="0.6" max="1.4" step="0.1" value="1" />
+            </div>
+            <div>
+              <label for="pitch">Pitch</label>
+              <input id="pitch" type="range" min="0.6" max="1.4" step="0.1" value="1" />
+            </div>
+          </div>
+          <div class="row">
+            <div>
+              <label for="customText">Custom phrase</label>
+              <input
+                id="customText"
+                type="text"
+                placeholder="Type a word or phrase"
+                autocomplete="off"
+              />
+            </div>
+            <div>
+              <label>&nbsp;</label>
+              <button class="say secondary" id="customSpeak">Speak custom</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="word-grid">
+          <button class="say" data-text="hello">Say “hello”</button>
+          <button class="say secondary" data-text="goodbye">Say “goodbye”</button>
+        </div>
+
+        <div class="row">
+          <button class="say" id="batchSpeak">Batch speak (hello → goodbye)</button>
+        </div>
+
+        <div class="status" id="status">Choose a voice, then press a phrase.</div>
+      </section>
+    </main>
+
+    <script>
+      const voiceSelect = document.getElementById("voiceSelect");
+      const rateInput = document.getElementById("rate");
+      const pitchInput = document.getElementById("pitch");
+      const status = document.getElementById("status");
+      const buttons = document.querySelectorAll("button.say");
+      const customText = document.getElementById("customText");
+      const customSpeak = document.getElementById("customSpeak");
+      const batchSpeak = document.getElementById("batchSpeak");
+
+      const schedule = {
+        leadInMs: 1200,
+        gapMs: 2000
+      };
+
+      function setStatus(message) {
+        status.textContent = message;
+      }
+
+      function selectPreferredVoice(voices) {
+        const preferredNames = [
+          "Google US English (en-US)",
+          "Google US English"
+        ];
+
+        console.log("[speech_demo] available voices:", voices.map((voice) => ({
+          name: voice.name,
+          lang: voice.lang,
+          default: voice.default
+        })));
+
+        const optionValues = Array.from(voiceSelect.options).map((option) => option.value);
+        let selectedValue = null;
+
+        preferredNames.forEach((name) => {
+          if (!selectedValue && optionValues.includes(name)) {
+            selectedValue = name;
+          }
+        });
+
+        if (!selectedValue) {
+          const enUs = voices.find((voice) => voice.lang === "en-US");
+          if (enUs) {
+            selectedValue = enUs.name;
+          }
+        }
+
+        if (selectedValue) {
+          console.log("[speech_demo] selecting voice:", selectedValue);
+          voiceSelect.value = selectedValue;
+          return true;
+        }
+
+        console.log("[speech_demo] preferred voice not found");
+        return false;
+      }
+
+      function populateVoices() {
+        const voices = window.speechSynthesis.getVoices();
+        if (voices.length === 0) {
+          return;
+        }
+
+        const sortedVoices = voices.slice().sort((a, b) => a.name.localeCompare(b.name));
+        voiceSelect.innerHTML = "";
+        sortedVoices.forEach((voice) => {
+            const option = document.createElement("option");
+            option.value = voice.name;
+            option.textContent = `${voice.name} (${voice.lang})`;
+            voiceSelect.appendChild(option);
+          });
+
+        selectPreferredVoice(sortedVoices);
+
+        setStatus(`Loaded ${voices.length} voices.`);
+      }
+
+      function speak(text) {
+        const voices = window.speechSynthesis.getVoices();
+        const selectedName = voiceSelect.value;
+        const selectedVoice = voices.find((voice) => voice.name === selectedName);
+
+        if (!selectedVoice) {
+          setStatus("Select a voice before speaking.");
+          return;
+        }
+
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.voice = selectedVoice;
+        utterance.rate = Number(rateInput.value);
+        utterance.pitch = Number(pitchInput.value);
+
+        utterance.onstart = () => {
+          setStatus(`Speaking "${text}" with ${selectedVoice.name}.`);
+        };
+        utterance.onend = () => {
+          setStatus(`Done: "${text}".`);
+        };
+        utterance.onerror = () => {
+          setStatus("Speech synthesis error. Try another voice.");
+        };
+
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(utterance);
+      }
+
+      function initVoices(attempts = 0) {
+        populateVoices();
+        if (voiceSelect.options.length === 0 && attempts < 10) {
+          window.setTimeout(() => initVoices(attempts + 1), 200);
+          return;
+        }
+
+        const voices = window.speechSynthesis.getVoices();
+        if (voices.length > 0) {
+          selectPreferredVoice(voices);
+        }
+      }
+
+      window.speechSynthesis.onvoiceschanged = populateVoices;
+      initVoices();
+
+      buttons.forEach((button) => {
+        button.addEventListener("click", () => {
+          speak(button.dataset.text);
+        });
+      });
+
+      customSpeak.addEventListener("click", () => {
+        const text = customText.value.trim();
+        if (!text) {
+          setStatus("Type a custom phrase first.");
+          return;
+        }
+        speak(text);
+      });
+
+      batchSpeak.addEventListener("click", () => {
+        const startAt = performance.now() + schedule.leadInMs;
+        const helloAt = startAt;
+        const goodbyeAt = startAt + schedule.gapMs;
+        const toSeconds = (time) => (time / 1000).toFixed(3);
+
+        console.log("[speech_demo] batch start in", schedule.leadInMs, "ms");
+        console.log("[speech_demo] hello at", toSeconds(helloAt), "s");
+        console.log("[speech_demo] goodbye at", toSeconds(goodbyeAt), "s");
+
+        window.setTimeout(() => speak("hello"), schedule.leadInMs);
+        window.setTimeout(() => speak("goodbye"), schedule.leadInMs + schedule.gapMs);
+      });
+    </script>
+  </body>
+</html>
