@@ -2,6 +2,8 @@
 import argparse
 import json
 import os
+import time
+import hashlib
 
 import numpy as np
 import tensorflow as tf
@@ -46,21 +48,21 @@ def build_phoneme_vocab(manifest):
     return vocab
 
 
-def encode_phonemes(tokens, vocab, max_len):
-    ids = [vocab.get(token, vocab["<unk>"]) for token in tokens]
-    if len(ids) < max_len:
-        ids.extend([vocab["<pad>"]] * (max_len - len(ids)))
-    return ids[:max_len]
+def phoneme_bow(tokens, vocab):
+    vec = np.zeros(len(vocab), dtype=np.float32)
+    for token in tokens:
+        idx = vocab.get(token, vocab["<unk>"])
+        vec[idx] += 1.0
+    return vec
 
 
 def build_dataset(manifest, hint_stride, target_len):
     phrases = list(manifest["phrases"].keys())
     word_to_id = {word: i for i, word in enumerate(phrases)}
     phoneme_vocab = build_phoneme_vocab(manifest)
-    max_phonemes = max(
-        (len(meta.get("phonemes", [])) for meta in manifest["phrases"].values()),
-        default=0,
-    )
+    word_count = len(word_to_id)
+    phoneme_count = len(phoneme_vocab)
+    feature_dim = 4 + word_count + phoneme_count
 
     def generator():
         for phrase, meta in manifest["phrases"].items():
@@ -77,55 +79,33 @@ def build_dataset(manifest, hint_stride, target_len):
             f2 = upsample_hint(hints["f2"], target_len, hint_stride)
             integ = upsample_hint(hints["integral"], target_len, hint_stride)
 
-            features = np.stack([derived_ds, f1, f2, integ], axis=-1)
             word_id = np.int32(word_to_id[phrase])
-            phoneme_ids = np.array(
-                encode_phonemes(meta.get("phonemes", []), phoneme_vocab, max_phonemes),
-                dtype=np.int32,
-            )
+            word_vec = np.zeros(word_count, dtype=np.float32)
+            word_vec[word_id] = 1.0
+            phoneme_vec = phoneme_bow(meta.get("phonemes", []), phoneme_vocab)
+
+            base = np.stack([derived_ds, f1, f2, integ], axis=-1)
+            word_block = np.tile(word_vec[None, :], (target_len, 1))
+            phoneme_block = np.tile(phoneme_vec[None, :], (target_len, 1))
+            features = np.concatenate([base, word_block, phoneme_block], axis=-1)
 
             yield {
                 "features": features.astype(np.float32),
-                "word_id": word_id,
-                "phoneme_ids": phoneme_ids,
             }, target.astype(np.float32)
 
     output_signature = (
         {
-            "features": tf.TensorSpec(shape=(target_len, 4), dtype=tf.float32),
-            "word_id": tf.TensorSpec(shape=(), dtype=tf.int32),
-            "phoneme_ids": tf.TensorSpec(shape=(max_phonemes,), dtype=tf.int32),
+            "features": tf.TensorSpec(shape=(target_len, feature_dim), dtype=tf.float32),
         },
         tf.TensorSpec(shape=(target_len,), dtype=tf.float32),
     )
     dataset = tf.data.Dataset.from_generator(generator, output_signature=output_signature)
-    return dataset, word_to_id, phoneme_vocab, max_phonemes
+    return dataset, word_to_id, phoneme_vocab, feature_dim
 
 
-def build_model(target_len, word_count, phoneme_vocab_size, max_phonemes, embed_dim=8, channels=32):
-    features_in = tf.keras.Input(shape=(target_len, 4), name="features")
-    word_in = tf.keras.Input(shape=(), dtype=tf.int32, name="word_id")
-    phoneme_in = tf.keras.Input(
-        shape=(max_phonemes,), dtype=tf.int32, name="phoneme_ids"
-    )
-
-    embed = tf.keras.layers.Embedding(word_count, embed_dim, name="word_embed")(word_in)
-    embed = tf.keras.layers.Reshape((1, embed_dim))(embed)
-    embed = tf.keras.layers.Lambda(
-        lambda x: tf.tile(x, [1, target_len, 1]), name="embed_tile"
-    )(embed)
-
-    phoneme_embed = tf.keras.layers.Embedding(
-        phoneme_vocab_size, embed_dim, name="phoneme_embed"
-    )(phoneme_in)
-    phoneme_embed = tf.keras.layers.Flatten()(phoneme_embed)
-    phoneme_embed = tf.keras.layers.Dense(embed_dim, activation="relu")(phoneme_embed)
-    phoneme_embed = tf.keras.layers.Reshape((1, embed_dim))(phoneme_embed)
-    phoneme_embed = tf.keras.layers.Lambda(
-        lambda x: tf.tile(x, [1, target_len, 1]), name="phoneme_tile"
-    )(phoneme_embed)
-
-    x = tf.keras.layers.Concatenate(axis=-1)([features_in, embed, phoneme_embed])
+def build_model(target_len, feature_dim, channels=32):
+    features_in = tf.keras.Input(shape=(target_len, feature_dim), name="features")
+    x = features_in
 
     def conv_block(x_in):
         x = tf.keras.layers.Conv1D(channels, 9, padding="same")(x_in)
@@ -141,33 +121,32 @@ def build_model(target_len, word_count, phoneme_vocab_size, max_phonemes, embed_
     x = tf.keras.layers.Activation("tanh")(x)
     x = tf.keras.layers.Reshape((target_len,))(x)
 
-    model = tf.keras.Model(inputs=[features_in, word_in, phoneme_in], outputs=x)
+    model = tf.keras.Model(inputs=[features_in], outputs=x)
     return model
 
 
 def main():
     parser = argparse.ArgumentParser(description="Train a tiny reconstruction model.")
     parser.add_argument("--manifest", default="data/manifest.json")
-    parser.add_argument("--epochs", type=int, default=500)
+    parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--hint-stride", type=int, default=4)
     parser.add_argument("--output-dir", default="artifacts/reconstruct")
+    parser.add_argument("--run-id", default=None)
     args = parser.parse_args()
+
+    if args.run_id:
+        args.output_dir = os.path.join(args.output_dir, args.run_id)
 
     manifest = load_manifest(args.manifest)
     target_len = int(round(manifest["sample_rate"] * manifest["target_seconds"]))
 
-    dataset, word_to_id, phoneme_vocab, max_phonemes = build_dataset(
+    dataset, word_to_id, phoneme_vocab, feature_dim = build_dataset(
         manifest, args.hint_stride, target_len
     )
     dataset = dataset.repeat().batch(args.batch_size)
 
-    model = build_model(
-        target_len,
-        word_count=len(word_to_id),
-        phoneme_vocab_size=len(phoneme_vocab),
-        max_phonemes=max_phonemes,
-    )
+    model = build_model(target_len, feature_dim=feature_dim)
     model.compile(
         optimizer=tf.keras.optimizers.Adam(1e-3),
         loss=tf.keras.losses.MeanAbsoluteError(),
@@ -177,8 +156,29 @@ def main():
     model.fit(dataset, epochs=args.epochs, steps_per_epoch=steps_per_epoch)
 
     os.makedirs(args.output_dir, exist_ok=True)
+    manifest_hash = hashlib.sha256(
+        json.dumps(manifest, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    meta = {
+        "manifest_path": args.manifest,
+        "manifest_sha256": manifest_hash,
+        "epochs": args.epochs,
+        "batch_size": args.batch_size,
+        "hint_stride": args.hint_stride,
+        "word_count": len(word_to_id),
+        "phoneme_count": len(phoneme_vocab),
+        "feature_dim": feature_dim,
+        "timestamp": int(time.time()),
+    }
+    meta_path = os.path.join(args.output_dir, "run.json")
+    with open(meta_path, "w", encoding="ascii") as handle:
+        json.dump(meta, handle, indent=2, sort_keys=True)
+
     model_path = os.path.join(args.output_dir, "saved_model")
-    model.save(model_path)
+    model.export(model_path)
+
+    keras_path = os.path.join(args.output_dir, "model.keras")
+    model.save(keras_path)
 
     mapping_path = os.path.join(args.output_dir, "word_to_id.json")
     with open(mapping_path, "w", encoding="ascii") as handle:
@@ -189,6 +189,8 @@ def main():
         json.dump(phoneme_vocab, handle, indent=2, sort_keys=True)
 
     print(f"saved model to {model_path}")
+    print(f"saved keras model to {keras_path}")
+    print(f"saved run metadata to {meta_path}")
 
 
 if __name__ == "__main__":

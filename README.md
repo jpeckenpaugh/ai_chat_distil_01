@@ -20,6 +20,46 @@ Train the reconstruction model:
 venv/bin/python main.py train
 ```
 
+Evaluate reconstruction quality:
+```
+venv/bin/python main.py eval
+```
+
+Convert to TFLite (with parity check):
+```
+venv/bin/python main.py convert-tflite --parity
+```
+
+Build everything (train + tflite + demo):
+```
+venv/bin/python main.py build --parity
+```
+
+Train with a tagged output directory:
+```
+venv/bin/python main.py train --epochs 1000 --run-id run_1000e
+```
+
+Validate a phrase (plays target then predicted):
+```
+venv/bin/python main.py validate --phrase hello
+```
+
+List available models:
+```
+venv/bin/python main.py validate --list-models
+```
+
+Validate with a specific run ID:
+```
+venv/bin/python main.py validate --model-id run_1000e --phrase hello
+```
+
+Serve the demo locally:
+```
+venv/bin/python main.py serve --port 8080
+```
+
 ## Files
 
 - `POC.md` - POC definitions, assumptions, and phases.
@@ -27,6 +67,8 @@ venv/bin/python main.py train
 - `OVERVIEW.md` - System overview and model framing.
 - `scripts/generate_assets.py` - Generate WAVs, derived arrays, and hints.
 - `scripts/train_reconstruct.py` - Train a small Keras model for reconstruction.
+- `scripts/eval_reconstruct.py` - Report MAE/MSE vs targets.
+- `scripts/convert_tflite.py` - Convert to TFLite and optionally check parity.
 - `main.py` - CLI wrapper.
 
 ## Data layout (generated)
