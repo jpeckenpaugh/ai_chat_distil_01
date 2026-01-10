@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Closed-System Dashboard</title>
+    <style>
+      :root {
+        --bg: #f2efe6;
+        --panel: #fffdf6;
+        --ink: #1d1b16;
+        --muted: #5f584f;
+        --accent: #9c5a2a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: "IBM Plex Serif", "Georgia", serif;
+        color: var(--ink);
+        background: radial-gradient(circle at top, #f8f2e6, var(--bg));
+      }
+      main {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 32px 24px 60px;
+      }
+      h1 {
+        margin: 0 0 18px;
+        font-size: clamp(2rem, 2.4vw + 1.2rem, 3rem);
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 1.3rem;
+      }
+      .grid {
+        display: grid;
+        gap: 18px;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      }
+      .panel {
+        background: var(--panel);
+        border-radius: 18px;
+        padding: 20px;
+        box-shadow: 0 12px 24px rgba(0, 0, 0, 0.12);
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+      label {
+        font-size: 0.85rem;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: var(--muted);
+      }
+      select, button {
+        padding: 10px 14px;
+        border-radius: 10px;
+        border: 1px solid #d7cfc1;
+        font-size: 0.95rem;
+      }
+      button {
+        border: none;
+        background: var(--accent);
+        color: #fff;
+        cursor: pointer;
+      }
+      .status {
+        color: var(--muted);
+        min-height: 1.4em;
+      }
+      .metric {
+        font-family: "SF Mono", "Menlo", monospace;
+        font-size: 0.95rem;
+      }
+      audio {
+        width: 100%;
+        margin-top: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Closed-System Dashboard</h1>
+      <div class="grid">
+        <section class="panel">
+          <h2>Assets</h2>
+          <div class="status" id="assetsStatus">Loading...</div>
+          <div id="assetsList"></div>
+        </section>
+        <section class="panel">
+          <h2>Models</h2>
+          <div class="status" id="modelsStatus">Loading...</div>
+          <ul id="modelsList"></ul>
+        </section>
+        <section class="panel">
+          <h2>Validate</h2>
+          <div class="row">
+            <label for="phraseSelect">Phrase</label>
+            <select id="phraseSelect"></select>
+          </div>
+          <div class="row">
+            <label for="modelSelect">Model</label>
+            <select id="modelSelect"></select>
+          </div>
+          <div class="row">
+            <label for="modeSelect">Mode</label>
+            <select id="modeSelect">
+              <option value="full">full</option>
+              <option value="no_hints">no_hints</option>
+              <option value="no_derived">no_derived</option>
+              <option value="no_word">no_word</option>
+              <option value="no_phonemes">no_phonemes</option>
+              <option value="word_only">word_only</option>
+            </select>
+          </div>
+          <div class="row">
+            <button id="runBtn">Run validation</button>
+          </div>
+          <div class="status" id="validateStatus">Idle.</div>
+          <div id="metrics"></div>
+          <div id="audioOutputs"></div>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      const assetsStatus = document.getElementById("assetsStatus");
+      const assetsList = document.getElementById("assetsList");
+      const modelsStatus = document.getElementById("modelsStatus");
+      const modelsList = document.getElementById("modelsList");
+      const phraseSelect = document.getElementById("phraseSelect");
+      const modelSelect = document.getElementById("modelSelect");
+      const modeSelect = document.getElementById("modeSelect");
+      const runBtn = document.getElementById("runBtn");
+      const validateStatus = document.getElementById("validateStatus");
+      const metrics = document.getElementById("metrics");
+      const audioOutputs = document.getElementById("audioOutputs");
+
+      async function loadManifest() {
+        const res = await fetch("/api/manifest");
+        const data = await res.json();
+        assetsStatus.textContent = `Phrases: ${Object.keys(data.phrases).length}`;
+        assetsList.textContent = Object.keys(data.phrases).join(", ");
+        phraseSelect.innerHTML = "";
+        Object.keys(data.phrases).forEach((phrase) => {
+          const option = document.createElement("option");
+          option.value = phrase;
+          option.textContent = phrase;
+          phraseSelect.appendChild(option);
+        });
+      }
+
+      async function loadModels() {
+        const res = await fetch("/api/models");
+        const data = await res.json();
+        modelsStatus.textContent = `${data.length} models`;
+        modelsList.innerHTML = "";
+        modelSelect.innerHTML = "";
+        data.forEach((model) => {
+          const li = document.createElement("li");
+          li.textContent = model.id;
+          modelsList.appendChild(li);
+          const option = document.createElement("option");
+          option.value = model.id;
+          option.textContent = model.id;
+          modelSelect.appendChild(option);
+        });
+      }
+
+      async function runValidation() {
+        validateStatus.textContent = "Running...";
+        metrics.textContent = "";
+        audioOutputs.textContent = "";
+        const phrase = phraseSelect.value;
+        const modelId = modelSelect.value;
+        const mode = modeSelect.value;
+        const res = await fetch(`/api/validate?phrase=${phrase}&model_id=${modelId}&mode=${mode}`);
+        const data = await res.json();
+        if (data.error) {
+          validateStatus.textContent = data.error;
+          return;
+        }
+        validateStatus.textContent = "Done.";
+        const keras = data.keras_stats;
+        metrics.innerHTML = `
+          <div class="metric">keras mae: ${keras.mae.toFixed(6)}</div>
+          <div class="metric">keras mse: ${keras.mse.toFixed(6)}</div>
+          <div class="metric">keras corr: ${keras.corr.toFixed(6)}</div>
+        `;
+        if (data.tflite_stats) {
+          metrics.innerHTML += `
+            <div class="metric">tflite mae: ${data.tflite_stats.mae.toFixed(6)}</div>
+            <div class="metric">tflite mse: ${data.tflite_stats.mse.toFixed(6)}</div>
+            <div class="metric">tflite corr: ${data.tflite_stats.corr.toFixed(6)}</div>
+          `;
+        }
+        const targetAudio = document.createElement("audio");
+        targetAudio.controls = true;
+        targetAudio.src = `/api/file?path=${encodeURIComponent(data.target_path)}`;
+        const kerasAudio = document.createElement("audio");
+        kerasAudio.controls = true;
+        kerasAudio.src = `/api/file?path=${encodeURIComponent(data.keras_path)}`;
+        audioOutputs.appendChild(document.createTextNode("Target"));
+        audioOutputs.appendChild(targetAudio);
+        audioOutputs.appendChild(document.createTextNode("Keras"));
+        audioOutputs.appendChild(kerasAudio);
+        if (data.tflite_path) {
+          const tfliteAudio = document.createElement("audio");
+          tfliteAudio.controls = true;
+          tfliteAudio.src = `/api/file?path=${encodeURIComponent(data.tflite_path)}`;
+          audioOutputs.appendChild(document.createTextNode("TFLite"));
+          audioOutputs.appendChild(tfliteAudio);
+        }
+      }
+
+      runBtn.addEventListener("click", runValidation);
+
+      loadManifest();
+      loadModels();
+    </script>
+  </body>
+</html>

@@ -8,49 +8,49 @@
     <meta http-equiv="Expires" content="0" />
     <title>TFLite Speech Reconstruct Demo</title>
     <style>
-      :root {
+      :root {{
         --bg: #f3f0e8;
         --panel: #fffaf0;
         --ink: #1f1c16;
         --muted: #5c564d;
         --accent: #8b4c2f;
-      }
-      * { box-sizing: border-box; }
-      body {
+      }}
+      * {{ box-sizing: border-box; }}
+      body {{
         margin: 0;
         min-height: 100vh;
         font-family: "IBM Plex Serif", "Georgia", serif;
         color: var(--ink);
         background: radial-gradient(circle at top, #f7f1e6, var(--bg));
-      }
-      main {
+      }}
+      main {{
         max-width: 880px;
         margin: 0 auto;
         padding: 40px 24px 60px;
-      }
-      h1 {
+      }}
+      h1 {{
         margin: 0 0 12px;
         font-size: clamp(2rem, 2.5vw + 1.2rem, 3rem);
-      }
-      p {
+      }}
+      p {{
         margin: 0 0 24px;
         color: var(--muted);
-      }
-      .panel {
+      }}
+      .panel {{
         background: var(--panel);
         border-radius: 18px;
         padding: 24px;
         box-shadow: 0 16px 30px rgba(0, 0, 0, 0.12);
         display: grid;
         gap: 16px;
-      }
-      .row {
+      }}
+      .row {{
         display: flex;
         flex-wrap: wrap;
         gap: 12px;
         align-items: center;
-      }
-      button {
+      }}
+      button {{
         border: none;
         border-radius: 999px;
         padding: 12px 18px;
@@ -58,22 +58,25 @@
         background: var(--accent);
         color: #fff;
         cursor: pointer;
-      }
-      input[type="file"] {
+      }}
+      input[type="file"] {{
         padding: 8px;
-      }
-      .status {
+      }}
+      .status {{
         min-height: 1.2em;
         color: var(--muted);
-      }
-      code {
+      }}
+      code {{
         background: #f2e6d5;
         padding: 2px 6px;
         border-radius: 6px;
-      }
+      }}
     </style>
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs/dist/tf.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite/dist/tf-tflite.min.js"></script>
+    <script type="importmap">{"imports": {"@litertjs/wasm-utils": "./vendor/litertjs/wasm-utils/index.js"}}</script>
+    <script type="module">
+      import {loadLiteRt, loadAndCompile, Tensor} from "./vendor/litertjs/core/index.js";
+      window.LiteRt = {loadLiteRt, loadAndCompile, Tensor};
+    </script>
   </head>
   <body>
     <main>
@@ -108,161 +111,141 @@
       const loadBtn = document.getElementById("loadBtn");
       const buttons = document.querySelectorAll("button[data-phrase]");
       let model = null;
-      const buildId = "tflite_demo.html:1768079519";
-      buildIdEl.textContent = `Build: ${buildId}`;
+      const buildId = "tflite_demo.html:1768081484";
+      buildIdEl.textContent = `Build: ${{buildId}}`;
       console.log("[tflite_demo] build", buildId);
 
-      function setStatus(message) {
+      function setStatus(message) {{
         statusEl.textContent = message;
-      }
+      }}
 
-      function decodeBase64Float32(b64) {
+      function decodeBase64Float32(b64) {{
         const binary = atob(b64);
         const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
+        for (let i = 0; i < binary.length; i++) {{
           bytes[i] = binary.charCodeAt(i);
-        }
+        }}
         return new Float32Array(bytes.buffer);
-      }
+      }}
 
-      function decodeBase64Float32(b64) {
-        const binary = atob(b64);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          bytes[i] = binary.charCodeAt(i);
-        }
-        return new Float32Array(bytes.buffer);
-      }
-
-      async function loadModel() {
-        let buffer = null;
-        if (modelSelect.value) {
-          const response = await fetch(modelSelect.value);
-          if (!response.ok) {
-            setStatus("Failed to fetch selected model.");
-            return;
-          }
-          buffer = await response.arrayBuffer();
-        } else if (modelFile.files.length) {
-          buffer = await modelFile.files[0].arrayBuffer();
-        } else {
+      async function loadModel() {{
+        let modelUrl = null;
+        if (modelSelect.value) {{
+          modelUrl = modelSelect.value;
+        }} else if (modelFile.files.length) {{
+          const file = modelFile.files[0];
+          modelUrl = URL.createObjectURL(file);
+        }} else {{
           setStatus("Select or upload a .tflite model first.");
           return;
-        }
-        model = await tflite.loadTFLiteModel(buffer);
+        }}
+        await window.LiteRt.loadLiteRt("./vendor/litertjs/core/wasm/");
+        model = await window.LiteRt.loadAndCompile(modelUrl, {accelerator: "wasm"});
+        if (modelUrl && modelUrl.startsWith("blob:")) {{
+          URL.revokeObjectURL(modelUrl);
+        }}
         setStatus("Model loaded.");
-      }
+      }}
 
-      async function detectModels() {
+      async function detectModels() {{
         const candidates = [
           "../artifacts/reconstruct/",
           "/artifacts/reconstruct/"
         ];
-        for (const path of candidates) {
-          try {
+        for (const path of candidates) {{
+          try {{
             const response = await fetch(path);
             if (!response.ok) continue;
             const text = await response.text();
             const matches = Array.from(text.matchAll(/href="([^"]+\.tflite)"/g));
             if (matches.length === 0) continue;
-            matches.forEach((match) => {
+            matches.forEach((match) => {{
               const href = match[1];
               const option = document.createElement("option");
               option.value = path + href;
               option.textContent = href;
               modelSelect.appendChild(option);
-            });
+            }});
             setStatus("Detected models from server listing.");
             return;
-          } catch (err) {
+          }} catch (err) {{
             console.warn("model detection failed", err);
-          }
-        }
+          }}
+        }}
         setStatus("No server models detected. Upload a .tflite file.");
-      }
+      }}
 
-      async function runPhrase(phrase) {
-        if (!model) {
+      async function runPhrase(phrase) {{
+        if (!model) {{
           setStatus("Load the model first.");
           return;
-        }
+        }}
         const data = payload.phrases[phrase];
-        if (!data) {
-          setStatus(`Unknown phrase: ${phrase}`);
+        if (!data) {{
+          setStatus(`Unknown phrase: ${{phrase}}`);
           return;
-        }
+        }}
 
         const features = decodeBase64Float32(data.featuresB64);
-        const featuresTensor = tf.tensor(
-          features,
-          [1, payload.targetLen, payload.featureDim]
-        );
+        let inputTensor = null;
+        try {{
+          inputTensor = new window.LiteRt.Tensor(
+            features,
+            [-1, payload.targetLen, payload.featureDim]
+          );
+        }} catch (err) {{
+          console.warn("[tflite_demo] fallback to batch=1", err);
+          inputTensor = new window.LiteRt.Tensor(
+            features,
+            [1, payload.targetLen, payload.featureDim]
+          );
+        }}
 
-        let output = null;
-        const order = payload.inputOrder || ["features", "word", "phonemes"];
-        const nameMap = {
-          features: featuresTensor,
-        };
-        console.log("[tflite_demo] input order", order);
-        console.log("[tflite_demo] input names", payload.inputNames);
-        console.log("[tflite_demo] shapes", {
-          features: featuresTensor.shape,
-        });
-
-        if (payload.inputNames && payload.inputNames.length === order.length) {
-          const inputMap = {};
-          order.forEach((key, index) => {
-            const name = payload.inputNames[index];
-            inputMap[name] = nameMap[key];
-          });
-          output = model.predict(inputMap);
-        } else {
-          output = model.predict(featuresTensor);
-        }
-        const outputData = await output.data();
-
-        featuresTensor.dispose();
-        output.dispose();
+        const results = model.run(inputTensor);
+        const outputTensor = Array.isArray(results) ? results[0] : results;
+        const outputData = outputTensor.toTypedArray();
+        outputTensor.delete();
+        inputTensor.delete();
 
         playWave(outputData);
-      }
+      }}
 
-      function playWave(samples) {
+      function playWave(samples) {{
         const context = new (window.AudioContext || window.webkitAudioContext)();
         const buffer = context.createBuffer(1, samples.length, payload.sampleRate);
         const channel = buffer.getChannelData(0);
         let max = 0;
-        for (let i = 0; i < samples.length; i++) {
+        for (let i = 0; i < samples.length; i++) {{
           const v = samples[i];
           channel[i] = v;
           if (Math.abs(v) > max) max = Math.abs(v);
-        }
-        if (max > 1.0) {
-          for (let i = 0; i < channel.length; i++) {
+        }}
+        if (max > 1.0) {{
+          for (let i = 0; i < channel.length; i++) {{
             channel[i] /= max;
-          }
-        }
+          }}
+        }}
         const source = context.createBufferSource();
         source.buffer = buffer;
         source.connect(context.destination);
         source.start();
-      }
+      }}
 
-      loadBtn.addEventListener("click", () => {
-        loadModel().catch((err) => {
+      loadBtn.addEventListener("click", () => {{
+        loadModel().catch((err) => {{
           console.error(err);
           setStatus("Failed to load model.");
-        });
-      });
+        }});
+      }});
 
-      buttons.forEach((button) => {
-        button.addEventListener("click", () => {
-          runPhrase(button.dataset.phrase).catch((err) => {
+      buttons.forEach((button) => {{
+        button.addEventListener("click", () => {{
+          runPhrase(button.dataset.phrase).catch((err) => {{
             console.error(err);
             setStatus("Inference failed.");
-          });
-        });
-      });
+          }});
+        }});
+      }});
 
       detectModels();
     </script>

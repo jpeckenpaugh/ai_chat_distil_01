@@ -10,6 +10,10 @@ Install dependencies:
 venv/bin/pip install -r requirements.txt
 ```
 
+Note: `ai_edge_litert` is included to use the LiteRT interpreter. If it fails to
+load on your platform, the CLI falls back to `tf.lite.Interpreter` and prints
+the import error.
+
 Generate training assets (macOS `say`, voice Samantha):
 ```
 venv/bin/python main.py generate-assets
@@ -35,6 +39,11 @@ Build everything (train + tflite + demo):
 venv/bin/python main.py build --parity
 ```
 
+Vendor LiteRT web runtime locally:
+```
+venv/bin/python main.py vendor-runtime
+```
+
 Train with a tagged output directory:
 ```
 venv/bin/python main.py train --epochs 1000 --run-id run_1000e
@@ -58,6 +67,11 @@ venv/bin/python main.py validate --model-id run_1000e --phrase hello
 Serve the demo locally:
 ```
 venv/bin/python main.py serve --port 8080
+```
+
+Serve the dashboard with API:
+```
+venv/bin/python main.py dashboard --port 8080
 ```
 
 ## Files

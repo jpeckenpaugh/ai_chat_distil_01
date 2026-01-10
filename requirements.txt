@@ -1,2 +1,3 @@
 numpy
 tensorflow
+ai_edge_litert

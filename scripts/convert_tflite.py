@@ -7,6 +7,14 @@ import numpy as np
 import tensorflow as tf
 
 
+def get_litert_interpreter():
+    try:
+        from ai_edge_litert import interpreter as litert_interpreter
+    except Exception as exc:
+        return None, exc
+    return litert_interpreter, None
+
+
 def load_manifest(path):
     with open(path, "r", encoding="ascii") as handle:
         return json.load(handle)
@@ -85,7 +93,13 @@ def convert_tflite(saved_model_dir, output_path):
 
 
 def run_tflite(model_path, inputs):
-    interpreter = tf.lite.Interpreter(model_path=model_path)
+    litert_interpreter, litert_error = get_litert_interpreter()
+    if litert_interpreter is not None:
+        interpreter = litert_interpreter.Interpreter(model_path=model_path)
+    else:
+        print("LiteRT interpreter unavailable, falling back to tf.lite.Interpreter.")
+        print(f"LiteRT import error: {litert_error}")
+        interpreter = tf.lite.Interpreter(model_path=model_path)
     interpreter.allocate_tensors()
 
     input_details = interpreter.get_input_details()

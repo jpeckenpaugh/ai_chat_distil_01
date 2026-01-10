@@ -103,8 +103,10 @@ def build_dataset(manifest, hint_stride, target_len):
     return dataset, word_to_id, phoneme_vocab, feature_dim
 
 
-def build_model(target_len, feature_dim, channels=32):
-    features_in = tf.keras.Input(shape=(target_len, feature_dim), name="features")
+def build_model(target_len, feature_dim, channels=32, batch_size=None):
+    features_in = tf.keras.Input(
+        shape=(target_len, feature_dim), batch_size=batch_size, name="features"
+    )
     x = features_in
 
     def conv_block(x_in):
@@ -174,11 +176,14 @@ def main():
     with open(meta_path, "w", encoding="ascii") as handle:
         json.dump(meta, handle, indent=2, sort_keys=True)
 
+    export_model = build_model(target_len, feature_dim=feature_dim, batch_size=1)
+    export_model.set_weights(model.get_weights())
+
     model_path = os.path.join(args.output_dir, "saved_model")
-    model.export(model_path)
+    export_model.export(model_path)
 
     keras_path = os.path.join(args.output_dir, "model.keras")
-    model.save(keras_path)
+    export_model.save(keras_path)
 
     mapping_path = os.path.join(args.output_dir, "word_to_id.json")
     with open(mapping_path, "w", encoding="ascii") as handle:

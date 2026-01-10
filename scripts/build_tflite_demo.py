@@ -148,7 +148,11 @@ def main():
 
     build_id = f"{os.path.basename(args.output)}:{int(os.path.getmtime(args.output)) if os.path.exists(args.output) else 'new'}"
 
-    html = f"""<!doctype html>
+    import_map = (
+        '{"imports": {"@litertjs/wasm-utils": "./vendor/litertjs/wasm-utils/index.js"}}'
+    )
+
+    html = """<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -222,8 +226,11 @@ def main():
         border-radius: 6px;
       }}
     </style>
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs/dist/tf.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-tflite/dist/tf-tflite.min.js"></script>
+    <script type="importmap">__IMPORT_MAP__</script>
+    <script type="module">
+      import {loadLiteRt, loadAndCompile, Tensor} from "./vendor/litertjs/core/index.js";
+      window.LiteRt = {loadLiteRt, loadAndCompile, Tensor};
+    </script>
   </head>
   <body>
     <main>
@@ -250,7 +257,7 @@ def main():
     </main>
 
     <script>
-      const payload = {payload_json};
+      const payload = __PAYLOAD__;
       const statusEl = document.getElementById("status");
       const buildIdEl = document.getElementById("buildId");
       const modelSelect = document.getElementById("modelSelect");
@@ -258,7 +265,7 @@ def main():
       const loadBtn = document.getElementById("loadBtn");
       const buttons = document.querySelectorAll("button[data-phrase]");
       let model = null;
-      const buildId = "{build_id}";
+      const buildId = "__BUILD_ID__";
       buildIdEl.textContent = `Build: ${{buildId}}`;
       console.log("[tflite_demo] build", buildId);
 
@@ -275,31 +282,22 @@ def main():
         return new Float32Array(bytes.buffer);
       }}
 
-      function decodeBase64Float32(b64) {{
-        const binary = atob(b64);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {{
-          bytes[i] = binary.charCodeAt(i);
-        }}
-        return new Float32Array(bytes.buffer);
-      }}
-
       async function loadModel() {{
-        let buffer = null;
+        let modelUrl = null;
         if (modelSelect.value) {{
-          const response = await fetch(modelSelect.value);
-          if (!response.ok) {{
-            setStatus("Failed to fetch selected model.");
-            return;
-          }}
-          buffer = await response.arrayBuffer();
+          modelUrl = modelSelect.value;
         }} else if (modelFile.files.length) {{
-          buffer = await modelFile.files[0].arrayBuffer();
+          const file = modelFile.files[0];
+          modelUrl = URL.createObjectURL(file);
         }} else {{
           setStatus("Select or upload a .tflite model first.");
           return;
         }}
-        model = await tflite.loadTFLiteModel(buffer);
+        await window.LiteRt.loadLiteRt("./vendor/litertjs/core/wasm/");
+        model = await window.LiteRt.loadAndCompile(modelUrl, {accelerator: "wasm"});
+        if (modelUrl && modelUrl.startsWith("blob:")) {{
+          URL.revokeObjectURL(modelUrl);
+        }}
         setStatus("Model loaded.");
       }}
 
@@ -343,36 +341,25 @@ def main():
         }}
 
         const features = decodeBase64Float32(data.featuresB64);
-        const featuresTensor = tf.tensor(
-          features,
-          [1, payload.targetLen, payload.featureDim]
-        );
-
-        let output = null;
-        const order = payload.inputOrder || ["features", "word", "phonemes"];
-        const nameMap = {{
-          features: featuresTensor,
-        }};
-        console.log("[tflite_demo] input order", order);
-        console.log("[tflite_demo] input names", payload.inputNames);
-        console.log("[tflite_demo] shapes", {{
-          features: featuresTensor.shape,
-        }});
-
-        if (payload.inputNames && payload.inputNames.length === order.length) {{
-          const inputMap = {{}};
-          order.forEach((key, index) => {{
-            const name = payload.inputNames[index];
-            inputMap[name] = nameMap[key];
-          }});
-          output = model.predict(inputMap);
-        }} else {{
-          output = model.predict(featuresTensor);
+        let inputTensor = null;
+        try {{
+          inputTensor = new window.LiteRt.Tensor(
+            features,
+            [-1, payload.targetLen, payload.featureDim]
+          );
+        }} catch (err) {{
+          console.warn("[tflite_demo] fallback to batch=1", err);
+          inputTensor = new window.LiteRt.Tensor(
+            features,
+            [1, payload.targetLen, payload.featureDim]
+          );
         }}
-        const outputData = await output.data();
 
-        featuresTensor.dispose();
-        output.dispose();
+        const results = model.run(inputTensor);
+        const outputTensor = Array.isArray(results) ? results[0] : results;
+        const outputData = outputTensor.toTypedArray();
+        outputTensor.delete();
+        inputTensor.delete();
 
         playWave(outputData);
       }}
@@ -419,6 +406,10 @@ def main():
   </body>
 </html>
 """
+
+    html = html.replace("__PAYLOAD__", payload_json)
+    html = html.replace("__BUILD_ID__", build_id)
+    html = html.replace("__IMPORT_MAP__", import_map)
 
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
     with open(args.output, "w", encoding="ascii") as handle:

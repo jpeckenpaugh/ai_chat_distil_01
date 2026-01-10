@@ -75,9 +75,18 @@ def main():
     build_parser.add_argument("--run-id", default=None)
     build_parser.add_argument("--parity", action="store_true")
 
+    dash_parser = subparsers.add_parser("dashboard", help="Serve dashboard with API.")
+    dash_parser.add_argument("--port", default="8080")
+    dash_parser.add_argument("--bind", default="127.0.0.1")
+
+    vendor_parser = subparsers.add_parser("vendor-runtime", help="Vendor LiteRT web runtime.")
+    vendor_parser.add_argument("--output-dir", default="html/vendor")
+    vendor_parser.add_argument("--litert-version", default="2.0.0")
+
     validate_parser = subparsers.add_parser("validate", help="Play and score a phrase.")
     validate_parser.add_argument("--manifest", default="data/manifest.json")
     validate_parser.add_argument("--model", default="artifacts/reconstruct/model.keras")
+    validate_parser.add_argument("--tflite-model", default="artifacts/reconstruct/model.tflite")
     validate_parser.add_argument("--model-id", default=None)
     validate_parser.add_argument("--list-models", action="store_true")
     validate_parser.add_argument("--phrase", default="hello")
@@ -229,6 +238,28 @@ def main():
         )
         return
 
+    if args.command == "dashboard":
+        script = os.path.join(root, "scripts", "dashboard_server.py")
+        script_args = [
+            "--port",
+            args.port,
+            "--bind",
+            args.bind,
+        ] + extra
+        run_script(script, script_args)
+        return
+
+    if args.command == "vendor-runtime":
+        script = os.path.join(root, "scripts", "vendor_litert_web.py")
+        script_args = [
+            "--output-dir",
+            args.output_dir,
+            "--litert-version",
+            args.litert_version,
+        ] + extra
+        run_script(script, script_args)
+        return
+
     if args.command == "validate":
         base_dir = "artifacts/reconstruct"
         if args.list_models:
@@ -249,6 +280,8 @@ def main():
             args.manifest,
             "--model",
             args.model,
+            "--tflite-model",
+            args.tflite_model,
             "--phrase",
             args.phrase,
             "--hint-stride",

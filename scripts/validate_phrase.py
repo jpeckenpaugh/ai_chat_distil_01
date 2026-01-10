@@ -9,6 +9,14 @@ import numpy as np
 import tensorflow as tf
 
 
+def get_litert_interpreter():
+    try:
+        from ai_edge_litert import interpreter as litert_interpreter
+    except Exception as exc:
+        return None, exc
+    return litert_interpreter, None
+
+
 def load_manifest(path):
     with open(path, "r", encoding="ascii") as handle:
         return json.load(handle)
@@ -65,7 +73,7 @@ def write_pcm16_mono(path, sample_rate, samples):
         wf.writeframes(samples.tobytes())
 
 
-def build_features(meta, manifest, hint_stride):
+def build_features(meta, manifest, hint_stride, mode="full"):
     target_len = int(round(manifest["sample_rate"] * manifest["target_seconds"]))
     word_to_id = {word: i for i, word in enumerate(manifest["phrases"].keys())}
     phoneme_vocab = build_phoneme_vocab(manifest)
@@ -89,6 +97,19 @@ def build_features(meta, manifest, hint_stride):
 
     word_block = np.tile(word_vec[None, :], (target_len, 1))
     phoneme_block = np.tile(phoneme_vec[None, :], (target_len, 1))
+
+    if mode == "no_hints":
+        base[:, 1:] = 0.0
+    elif mode == "no_derived":
+        base[:, 0] = 0.0
+    elif mode == "word_only":
+        base[:, :] = 0.0
+        phoneme_block[:, :] = 0.0
+    elif mode == "no_word":
+        word_block[:, :] = 0.0
+    elif mode == "no_phonemes":
+        phoneme_block[:, :] = 0.0
+
     features = np.concatenate([base, word_block, phoneme_block], axis=-1)
     return features.astype(np.float32)
 
@@ -110,44 +131,119 @@ def play_wav(path):
     subprocess.run(["afplay", path], check=False)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Validate a phrase output.")
-    parser.add_argument("--manifest", default="data/manifest.json")
-    parser.add_argument("--model", default="artifacts/reconstruct/model.keras")
-    parser.add_argument("--phrase", default="hello")
-    parser.add_argument("--hint-stride", type=int, default=4)
-    parser.add_argument("--output-dir", default="artifacts/validate")
-    parser.add_argument("--no-play", action="store_true")
-    args = parser.parse_args()
+def run_validation(
+    manifest_path,
+    model_path,
+    tflite_path,
+    phrase,
+    hint_stride,
+    output_dir,
+    mode="full",
+):
+    manifest = load_manifest(manifest_path)
+    if phrase not in manifest["phrases"]:
+        raise ValueError(f"unknown phrase: {phrase}")
 
-    manifest = load_manifest(args.manifest)
-    if args.phrase not in manifest["phrases"]:
-        raise SystemExit(f"unknown phrase: {args.phrase}")
+    meta = dict(manifest["phrases"][phrase])
+    meta["phrase"] = phrase
 
-    meta = dict(manifest["phrases"][args.phrase])
-    meta["phrase"] = args.phrase
-
-    features = build_features(meta, manifest, args.hint_stride)
+    features = build_features(meta, manifest, hint_stride, mode=mode)
     target = load_target_wave(meta)
 
-    model = tf.keras.models.load_model(args.model, safe_mode=False)
-    pred = model.predict({"features": features[None, ...]}, verbose=0)[0]
+    keras_model = tf.keras.models.load_model(model_path, safe_mode=False)
+    pred = keras_model.predict({"features": features[None, ...]}, verbose=0)[0]
 
-    os.makedirs(args.output_dir, exist_ok=True)
-    pred_path = os.path.join(args.output_dir, f"{args.phrase}_pred.wav")
+    os.makedirs(output_dir, exist_ok=True)
+    stem = f"{phrase}_{mode}"
+    pred_path = os.path.join(output_dir, f"{stem}_pred.wav")
     target_path = meta["target_wav"]
 
     pred_pcm = np.clip(np.round(pred * 32767.0), -32768, 32767).astype(np.int16)
     write_pcm16_mono(pred_path, manifest["sample_rate"], pred_pcm)
 
     stats = similarity_stats(pred, target)
-    print(f"{args.phrase}: mae={stats['mae']:.6f} mse={stats['mse']:.6f} corr={stats['corr']:.6f}")
-    print(f"target: {target_path}")
-    print(f"predicted: {pred_path}")
+
+    tflite_pred = None
+    tflite_path_out = None
+    tflite_stats = None
+    if os.path.exists(tflite_path):
+        litert_interpreter, litert_error = get_litert_interpreter()
+        if litert_interpreter is not None:
+            interpreter = litert_interpreter.Interpreter(model_path=tflite_path)
+        else:
+            interpreter = tf.lite.Interpreter(model_path=tflite_path)
+        interpreter.allocate_tensors()
+        input_details = interpreter.get_input_details()
+        for detail in input_details:
+            name = detail["name"]
+            if "features" in name:
+                interpreter.set_tensor(
+                    detail["index"], features[None, ...].astype(np.float32)
+                )
+        interpreter.invoke()
+        output_details = interpreter.get_output_details()
+        tflite_pred = interpreter.get_tensor(output_details[0]["index"])[0]
+        tflite_path_out = os.path.join(output_dir, f"{stem}_pred_tflite.wav")
+        tflite_pcm = np.clip(
+            np.round(tflite_pred * 32767.0), -32768, 32767
+        ).astype(np.int16)
+        write_pcm16_mono(tflite_path_out, manifest["sample_rate"], tflite_pcm)
+        tflite_stats = similarity_stats(tflite_pred, target)
+
+    return {
+        "phrase": phrase,
+        "mode": mode,
+        "target_path": target_path,
+        "keras_path": pred_path,
+        "keras_stats": stats,
+        "tflite_path": tflite_path_out,
+        "tflite_stats": tflite_stats,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Validate a phrase output.")
+    parser.add_argument("--manifest", default="data/manifest.json")
+    parser.add_argument("--model", default="artifacts/reconstruct/model.keras")
+    parser.add_argument("--tflite-model", default="artifacts/reconstruct/model.tflite")
+    parser.add_argument("--phrase", default="hello")
+    parser.add_argument("--mode", default="full")
+    parser.add_argument("--hint-stride", type=int, default=4)
+    parser.add_argument("--output-dir", default="artifacts/validate")
+    parser.add_argument("--no-play", action="store_true")
+    args = parser.parse_args()
+
+    result = run_validation(
+        args.manifest,
+        args.model,
+        args.tflite_model,
+        args.phrase,
+        args.hint_stride,
+        args.output_dir,
+        mode=args.mode,
+    )
+
+    stats = result["keras_stats"]
+    print(
+        f"{args.phrase} (keras): mae={stats['mae']:.6f} "
+        f"mse={stats['mse']:.6f} corr={stats['corr']:.6f}"
+    )
+    print(f"target: {result['target_path']}")
+    print(f"predicted: {result['keras_path']}")
+
+    if result["tflite_stats"] is not None:
+        tflite_stats = result["tflite_stats"]
+        print(
+            f"{args.phrase} (tflite): mae={tflite_stats['mae']:.6f} "
+            f"mse={tflite_stats['mse']:.6f} corr={tflite_stats['corr']:.6f}"
+        )
+        print(f"tflite: {result['tflite_path']}")
 
     if not args.no_play:
-        play_wav(target_path)
-        play_wav(pred_path)
+        play_wav(result["target_path"])
+        play_wav(result["keras_path"])
+        if result["tflite_path"]:
+            play_wav(result["tflite_path"])
 
 
 if __name__ == "__main__":
