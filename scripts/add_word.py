@@ -109,6 +109,16 @@ def compute_hints(x_float, stride):
     }
 
 
+def compute_amp_envelope(x_float, length):
+    if length <= 0:
+        return np.zeros(1, dtype=np.float32)
+    if len(x_float) == length:
+        return np.abs(x_float).astype(np.float32)
+    x = np.abs(x_float).astype(np.float32)
+    idx = np.linspace(0, len(x) - 1, num=length, dtype=np.float32)
+    return np.interp(idx, np.arange(len(x), dtype=np.float32), x).astype(np.float32)
+
+
 def quantize_int16(arr):
     max_abs = float(np.max(np.abs(arr)))
     scale = max_abs / 32767.0 if max_abs > 0 else 1.0
@@ -295,6 +305,11 @@ def generate_assets(word, manifest, phonemes=None, output_dir="data", source="tt
     write_band_assets(x_float, sample_rate, derived_dir, word, downsample=2)
 
     hints = compute_hints(x_float, hint_stride)
+    amp_len = int(manifest.get("amp_env_len", 64))
+    amp_env = compute_amp_envelope(x_float, amp_len)
+    amp_quant, amp_scale = quantize_int16(amp_env)
+    amp_path = os.path.join(derived_dir, f"{word}_amp_env_int16.npy")
+    np.save(amp_path, amp_quant)
     hint_paths = {}
     hint_scales = {}
     for name, arr in hints.items():
@@ -314,6 +329,9 @@ def generate_assets(word, manifest, phonemes=None, output_dir="data", source="tt
         "target_npy": target_npy,
         "target_wav": target_wav,
         "derived_int16_npy": derived_path,
+        "amp_env_int16_npy": amp_path,
+        "amp_env_scale": amp_scale,
+        "amp_env_len": amp_len,
         "phonemes": phonemes,
         "phonemes_path": phoneme_path,
         "hints_int16_npy": hint_paths,
@@ -368,6 +386,11 @@ def generate_assets_from_wav(
     np.save(derived_path, derived_int16)
 
     hints = compute_hints(x_float, hint_stride)
+    amp_len = int(manifest.get("amp_env_len", 64))
+    amp_env = compute_amp_envelope(x_float, amp_len)
+    amp_quant, amp_scale = quantize_int16(amp_env)
+    amp_path = os.path.join(derived_dir, f"{word}_amp_env_int16.npy")
+    np.save(amp_path, amp_quant)
     hint_paths = {}
     hint_scales = {}
     for name, arr in hints.items():
@@ -387,6 +410,9 @@ def generate_assets_from_wav(
         "target_npy": target_npy,
         "target_wav": target_wav,
         "derived_int16_npy": derived_path,
+        "amp_env_int16_npy": amp_path,
+        "amp_env_scale": amp_scale,
+        "amp_env_len": amp_len,
         "phonemes": phonemes,
         "phonemes_path": phoneme_path,
         "hints_int16_npy": hint_paths,
@@ -412,6 +438,7 @@ def add_word(
             "rate": 180,
             "trim_threshold": 0.02,
             "hint_stride": 4,
+            "amp_env_len": 64,
             "tail_fade_ms": 20.0,
             "mic_filter": {
                 "enabled": True,
@@ -455,6 +482,7 @@ def upsert_word_from_wav(
             "rate": 180,
             "trim_threshold": 0.02,
             "hint_stride": 4,
+            "amp_env_len": 64,
             "tail_fade_ms": 20.0,
             "mic_filter": {
                 "enabled": True,

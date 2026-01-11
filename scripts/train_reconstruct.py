@@ -25,6 +25,23 @@ def downsample_derived(derived, target_len):
     return paired.mean(axis=1)
 
 
+def upsample_env(env, target_len):
+    if env.shape[0] == target_len:
+        return env
+    idx = np.linspace(0, env.shape[0] - 1, num=target_len, dtype=np.float32)
+    return np.interp(idx, np.arange(env.shape[0], dtype=np.float32), env).astype(np.float32)
+
+
+def compute_amp_envelope(x_float, length):
+    if length <= 0:
+        return np.zeros(1, dtype=np.float32)
+    if len(x_float) == length:
+        return np.abs(x_float).astype(np.float32)
+    x = np.abs(x_float).astype(np.float32)
+    idx = np.linspace(0, len(x) - 1, num=length, dtype=np.float32)
+    return np.interp(idx, np.arange(len(x), dtype=np.float32), x).astype(np.float32)
+
+
 def upsample_hint(hint, target_len, stride):
     up = np.repeat(hint, stride)
     if up.shape[0] < target_len:
@@ -63,8 +80,8 @@ def unpack_int4(packed, length):
     out = np.zeros(length, dtype=np.int16)
     idx = 0
     for byte in packed:
-        lo = byte & 0x0F
-        hi = (byte >> 4) & 0x0F
+        lo = np.int16(byte & 0x0F)
+        hi = np.int16((byte >> 4) & 0x0F)
         out[idx] = lo - 8
         idx += 1
         if idx >= length:
@@ -82,10 +99,10 @@ def unpack_int6(packed, length):
     for i in range(length):
         byte_idx = bit_pos // 8
         shift = bit_pos % 8
-        val = (packed[byte_idx] >> shift) & 0x3F
+        val = np.int16((packed[byte_idx] >> shift) & 0x3F)
         if shift > 2:
             next_byte = packed[byte_idx + 1] if byte_idx + 1 < len(packed) else 0
-            val |= (next_byte << (8 - shift)) & 0x3F
+            val |= np.int16((next_byte << (8 - shift)) & 0x3F)
         out[i] = val - 32
         bit_pos += 6
     return out
@@ -200,17 +217,19 @@ def build_dataset(
 ):
     phrases = list(manifest["phrases"].keys())
     if phrases_filter:
-        phrases = [p for p in phrases if p in phrases_filter]
+        phrases = list(phrases_filter)
     word_to_id = {word: i for i, word in enumerate(phrases)}
     phoneme_vocab = build_phoneme_vocab(manifest)
     word_count = len(word_to_id)
     phoneme_count = len(phoneme_vocab)
     time_dim = 3
-    feature_dim = 4 + time_dim + word_count + phoneme_count
+    amp_dim = 2
+    feature_dim = 4 + amp_dim + time_dim + word_count + phoneme_count
 
     saved_bands = set()
 
     def generator():
+        debug_dumped = False
         for phrase, meta in manifest["phrases"].items():
             if phrases_filter and phrase not in phrases_filter:
                 continue
@@ -238,11 +257,20 @@ def build_dataset(
             word_vec[word_id] = 1.0
             phoneme_vec = phoneme_bow(meta.get("phonemes", []), phoneme_vocab)
 
-            base = np.stack([derived_ds, f1, f2, integ], axis=-1)
+            if "amp_env_int16_npy" in meta:
+                amp_env = np.load(meta["amp_env_int16_npy"]).astype(np.float32)
+                amp_env = amp_env * float(meta.get("amp_env_scale", 1.0))
+            else:
+                amp_len = int(manifest.get("amp_env_len", 64))
+                amp_env = compute_amp_envelope(target, amp_len)
+            amp_env = upsample_env(amp_env, target_len)
+            rms_val = float(meta.get("rms_target", 0.0))
+            rms_block = np.full(target_len, rms_val, dtype=np.float32)
+            base = np.stack([derived_ds, f1, f2, integ, amp_env, rms_block], axis=-1)
             if mask_derived_prob > 0 and np.random.rand() < mask_derived_prob:
                 base[:, 0] = 0.0
             if mask_hints_prob > 0 and np.random.rand() < mask_hints_prob:
-                base[:, 1:] = 0.0
+                base[:, 1:4] = 0.0
             time_block = build_time_features(target_len)
             word_block = np.tile(word_vec[None, :], (target_len, 1))
             phoneme_block = np.tile(phoneme_vec[None, :], (target_len, 1))
@@ -263,10 +291,48 @@ def build_dataset(
                     band1 = (q1.astype(np.float32) * s1).astype(np.float32)
                     band2 = (q2.astype(np.float32) * s2).astype(np.float32)
                     computed_bands = True
+                raw_band1 = band1
+                raw_band2 = band2
                 if base_bands is not None:
                     base = base_bands[word_to_id[phrase]]
                     band1 = band1 - base[:, 0]
                     band2 = band2 - base[:, 1]
+                if not debug_dumped:
+                    debug_dumped = True
+                    bands_meta_path = os.path.join("data", "derived", f"{phrase}_bands_meta.json")
+                    if os.path.exists(bands_meta_path):
+                        with open(bands_meta_path, "r", encoding="ascii") as handle:
+                            bands_meta = json.load(handle)
+                        scale_entry = bands_meta.get("bands", {}).get(f"int{band_bits}")
+                        if not scale_entry and "scale_band1" in bands_meta:
+                            scale_entry = {
+                                "scale_band1": bands_meta.get("scale_band1"),
+                                "scale_band2": bands_meta.get("scale_band2"),
+                            }
+                        if scale_entry:
+                            print(
+                                f"[debug] bands_meta scale b1={float(scale_entry['scale_band1']):.6f} "
+                                f"b2={float(scale_entry['scale_band2']):.6f}"
+                            )
+                    print(
+                        f"[debug] phrase={phrase} bits={band_bits} down={band_downsample} "
+                        f"band_len={band1.shape[0]} base_len={base_bands.shape[1] if base_bands is not None else 'n/a'}"
+                    )
+                    print(
+                        f"[debug] raw band1 min/max={float(raw_band1.min()):.4f}/{float(raw_band1.max()):.4f} "
+                        f"raw band2 min/max={float(raw_band2.min()):.4f}/{float(raw_band2.max()):.4f}"
+                    )
+                    if base_bands is not None:
+                        print(
+                            f"[debug] base min/max="
+                            f"{float(base[:,0].min()):.4f}/{float(base[:,0].max()):.4f} "
+                            f"{float(base[:,1].min()):.4f}/{float(base[:,1].max()):.4f}"
+                        )
+                        print(
+                            f"[debug] residual min/max="
+                            f"{float(band1.min()):.4f}/{float(band1.max()):.4f} "
+                            f"{float(band2.min()):.4f}/{float(band2.max()):.4f}"
+                        )
                 target_out = np.stack([band1, band2], axis=-1)
                 if computed_bands and phrase not in saved_bands:
                     bands_dir = os.path.join("data", "derived")
@@ -384,7 +450,7 @@ def build_model_bands(
         x = tf.keras.layers.Conv1D(channels, 9, padding="same")(x)
         x = tf.keras.layers.ReLU()(x)
     else:
-        base_dim = 4 + time_dim
+        base_dim = 6 + time_dim
         word_start = base_dim
         word_end = word_start + word_count
         phoneme_start = word_end
@@ -534,6 +600,7 @@ def main():
         "phoneme_count": len(phoneme_vocab),
         "feature_dim": feature_dim,
         "time_dim": 3,
+        "amp_env_len": manifest.get("amp_env_len", 64),
         "train_seconds": train_seconds,
         "channels": args.channels,
         "word_embed_dim": args.word_embed_dim,
@@ -553,19 +620,24 @@ def main():
         for word, idx in word_to_id.items():
             b1 = base_bands[idx, :, 0]
             b2 = base_bands[idx, :, 1]
-            q1, s1 = quantize_signed(b1, 8)
-            q2, s2 = quantize_signed(b2, 8)
+            q1, s1_8 = quantize_signed(b1, 8)
+            q2, s2_8 = quantize_signed(b2, 8)
             base_int8[idx, :, 0] = q1.astype(np.int8)
             base_int8[idx, :, 1] = q2.astype(np.int8)
-            q1, s1 = quantize_signed(b1, 6)
-            q2, s2 = quantize_signed(b2, 6)
+            q1, s1_6 = quantize_signed(b1, 6)
+            q2, s2_6 = quantize_signed(b2, 6)
             base_int6[idx, :, 0] = pack_int6(q1).astype(np.uint8)
             base_int6[idx, :, 1] = pack_int6(q2).astype(np.uint8)
-            q1, s1 = quantize_signed(b1, 4)
-            q2, s2 = quantize_signed(b2, 4)
+            q1, s1_4 = quantize_signed(b1, 4)
+            q2, s2_4 = quantize_signed(b2, 4)
             base_int4[idx, :, 0] = pack_int4(q1).astype(np.uint8)
             base_int4[idx, :, 1] = pack_int4(q2).astype(np.uint8)
-            scales[word] = {"scale_band1": float(s1), "scale_band2": float(s2)}
+            if args.band_bits == 8:
+                scales[word] = {"scale_band1": float(s1_8), "scale_band2": float(s2_8)}
+            elif args.band_bits == 6:
+                scales[word] = {"scale_band1": float(s1_6), "scale_band2": float(s2_6)}
+            else:
+                scales[word] = {"scale_band1": float(s1_4), "scale_band2": float(s2_4)}
         np.save(os.path.join(args.output_dir, "base_bands_int8.npy"), base_int8)
         np.save(os.path.join(args.output_dir, "base_bands_int6.npy"), base_int6)
         np.save(os.path.join(args.output_dir, "base_bands_int4.npy"), base_int4)

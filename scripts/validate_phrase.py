@@ -145,6 +145,14 @@ def build_features(
         time_block = np.stack([t, np.sin(phase), np.cos(phase)], axis=-1)
     else:
         time_block = np.zeros((target_len, 0), dtype=np.float32)
+    amp_env = np.zeros(target_len, dtype=np.float32)
+    if "amp_env_int16_npy" in meta:
+        amp_env = np.load(meta["amp_env_int16_npy"]).astype(np.float32)
+        amp_env = amp_env * float(meta.get("amp_env_scale", 1.0))
+        idx = np.linspace(0, amp_env.shape[0] - 1, num=target_len, dtype=np.float32)
+        amp_env = np.interp(idx, np.arange(amp_env.shape[0], dtype=np.float32), amp_env).astype(np.float32)
+    rms_val = float(meta.get("rms_target", 0.0))
+    rms_block = np.full(target_len, rms_val, dtype=np.float32)
     word_vec = np.zeros(word_count, dtype=np.float32)
     word_id = word_to_id.get(meta["phrase"])
     if word_id is not None:
@@ -159,18 +167,19 @@ def build_features(
     elif mode == "no_derived":
         base[:, 0] = 0.0
     elif mode == "word_phonemes":
-        base[:, :] = 0.0
+        base[:, 0:4] = 0.0
     elif mode == "word_only":
-        base[:, :] = 0.0
+        base[:, 0:4] = 0.0
         phoneme_block[:, :] = 0.0
     elif mode == "phonemes_only":
-        base[:, :] = 0.0
+        base[:, 0:4] = 0.0
         word_block[:, :] = 0.0
     elif mode == "no_word":
         word_block[:, :] = 0.0
     elif mode == "no_phonemes":
         phoneme_block[:, :] = 0.0
 
+    base = np.stack([base[:, 0], base[:, 1], base[:, 2], base[:, 3], amp_env, rms_block], axis=-1)
     features = np.concatenate([base, time_block, word_block, phoneme_block], axis=-1)
     return features.astype(np.float32)
 
@@ -215,6 +224,8 @@ def build_features_text(
         time_block = np.stack([t, np.sin(phase), np.cos(phase)], axis=-1)
     else:
         time_block = np.zeros((target_len, 0), dtype=np.float32)
+    amp_env = np.zeros(target_len, dtype=np.float32)
+    rms_block = np.zeros(target_len, dtype=np.float32)
     word_vec = np.zeros(word_count, dtype=np.float32)
     tokens = phrase.split()
     if tokens:
@@ -234,18 +245,19 @@ def build_features_text(
     if mode == "no_hints" or mode == "no_derived":
         base[:, :] = 0.0
     elif mode == "word_phonemes":
-        base[:, :] = 0.0
+        base[:, 0:4] = 0.0
     elif mode == "word_only":
-        base[:, :] = 0.0
+        base[:, 0:4] = 0.0
         phoneme_block[:, :] = 0.0
     elif mode == "phonemes_only":
-        base[:, :] = 0.0
+        base[:, 0:4] = 0.0
         word_block[:, :] = 0.0
     elif mode == "no_word":
         word_block[:, :] = 0.0
     elif mode == "no_phonemes":
         phoneme_block[:, :] = 0.0
 
+    base = np.stack([base[:, 0], base[:, 1], base[:, 2], base[:, 3], amp_env, rms_block], axis=-1)
     features = np.concatenate([base, time_block, word_block, phoneme_block], axis=-1)
     return features.astype(np.float32)
 

@@ -192,6 +192,7 @@
         <div class="row">
           <label for="trainEpochs">Epochs</label>
           <select id="trainEpochs">
+            <option value="50">50</option>
             <option value="100">100</option>
             <option value="500">500</option>
             <option value="1000">1000</option>
@@ -333,6 +334,16 @@
       </div>
     </div>
 
+    <div class="overlay" id="autoPopulateOverlay">
+      <div class="modal">
+        <h3>Auto populate</h3>
+        <div class="detail-list" id="autoPopulateProgress">Starting...</div>
+        <div class="row" style="margin-top: 14px;">
+          <button id="closeAutoPopulateOverlay">Close</button>
+        </div>
+      </div>
+    </div>
+
     <script>
       const panels = Array.from(document.querySelectorAll(".panel[data-tab]"));
       const tabBar = document.getElementById("tabBar");
@@ -377,6 +388,9 @@
       const trainOutput = document.getElementById("trainOutput");
       const trainMeta = document.getElementById("trainMeta");
       const closeTrainOverlay = document.getElementById("closeTrainOverlay");
+      const autoPopulateOverlay = document.getElementById("autoPopulateOverlay");
+      const autoPopulateProgress = document.getElementById("autoPopulateProgress");
+      const closeAutoPopulateOverlay = document.getElementById("closeAutoPopulateOverlay");
       const postulateWord = document.getElementById("postulateWord");
       const postulatePhonemes = document.getElementById("postulatePhonemes");
       const postulateModel = document.getElementById("postulateModel");
@@ -561,8 +575,17 @@
         ];
         const count = Number(autoPopulateCount.value) || 4;
         const words = commonWords.slice(0, Math.min(count, commonWords.length));
+        if (!words.length) {
+          addWordStatus.textContent = "No words selected.";
+          return;
+        }
+        autoPopulateBtn.disabled = true;
+        autoPopulateOverlay.classList.add("active");
+        autoPopulateProgress.textContent = `0/${words.length}...`;
         addWordStatus.textContent = `Adding ${words.length} words...`;
-        for (const word of words) {
+        for (let i = 0; i < words.length; i += 1) {
+          const word = words[i];
+          autoPopulateProgress.textContent = `${i + 1}/${words.length}: ${word}`;
           const res = await fetch("/api/word", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -571,10 +594,14 @@
           const data = await res.json();
           if (data.error && !data.error.includes("already exists")) {
             addWordStatus.textContent = data.error;
+            autoPopulateProgress.textContent = `Failed at ${i + 1}/${words.length}: ${data.error}`;
+            autoPopulateBtn.disabled = false;
             return;
           }
         }
+        autoPopulateProgress.textContent = `Done: ${words.length}/${words.length}`;
         addWordStatus.textContent = `Added: ${words.join(", ")}`;
+        autoPopulateBtn.disabled = false;
         await loadManifest();
         await loadAssets();
       }
@@ -1264,6 +1291,14 @@
       trainOverlay.addEventListener("click", (event) => {
         if (event.target === trainOverlay && !closeTrainOverlay.disabled) {
           closeTrainOverlay.click();
+        }
+      });
+      closeAutoPopulateOverlay.addEventListener("click", () => {
+        autoPopulateOverlay.classList.remove("active");
+      });
+      autoPopulateOverlay.addEventListener("click", (event) => {
+        if (event.target === autoPopulateOverlay) {
+          autoPopulateOverlay.classList.remove("active");
         }
       });
 
