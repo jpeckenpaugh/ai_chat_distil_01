@@ -100,14 +100,14 @@
             <option value="center-delta">center-delta</option>
             <option value="delta-quant">delta-quant</option>
             <option value="delta-quant-opt">delta-quant-opt</option>
-            <option value="shared-delta-index">shared-delta-index</option>
+            <option value="shared-delta-index" selected>shared-delta-index</option>
             <option value="gdpc">gdpc</option>
           </select>
           <label for="deltaBits">Delta bits</label>
           <select id="deltaBits">
             <option value="8">int8</option>
             <option value="6">int6</option>
-            <option value="4">int4</option>
+            <option value="4" selected>int4</option>
           </select>
           <label for="polishToggle">Polish 90%</label>
           <input id="polishToggle" type="checkbox" />
@@ -117,6 +117,13 @@
             <option value="harmonic" selected>24k-aligned</option>
           </select>
           <button id="analyzeBtn">Analyze</button>
+        </div>
+        <div class="row" style="margin-top: 10px;">
+          <label>Downsample</label>
+          <select id="ds1"></select>
+          <select id="ds2"></select>
+          <select id="ds3"></select>
+          <select id="ds4"></select>
         </div>
         <div class="status" id="status">Idle.</div>
         <div class="metric" id="sizeSummary"></div>
@@ -167,6 +174,12 @@
       const deltaBits = document.getElementById("deltaBits");
       const polishToggle = document.getElementById("polishToggle");
       const bandPreset = document.getElementById("bandPreset");
+      const downsampleSelects = [
+        document.getElementById("ds1"),
+        document.getElementById("ds2"),
+        document.getElementById("ds3"),
+        document.getElementById("ds4")
+      ];
       const statusEl = document.getElementById("status");
       const sizeSummary = document.getElementById("sizeSummary");
       const fullCanvas = document.getElementById("fullCanvas");
@@ -204,6 +217,21 @@
           { name: "6000-12000", low: 6000, high: 12000, downsample: 2 }
         ]
       };
+      const downsampleOptions = [1, 2, 4, 8, 16, 32, 40, "omit"];
+
+      function syncDownsampleSelectors(activeBands, defaults = null) {
+        downsampleSelects.forEach((select, idx) => {
+          select.innerHTML = "";
+          downsampleOptions.forEach((value) => {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = value === "omit" ? "omit" : `${value}x`;
+            select.appendChild(option);
+          });
+          const defaultValue = defaults?.[idx] ?? activeBands[idx]?.downsample ?? 1;
+          select.value = String(defaultValue);
+        });
+      }
 
       function drawWave(canvas, data, color = "#9c5a2a") {
         const ctx = canvas.getContext("2d");
@@ -628,8 +656,19 @@
         const wavUrl = `/api/file?path=${encodeURIComponent(meta.target_wav)}`;
         const wavRes = await fetch(wavUrl);
         const buffer = await wavRes.arrayBuffer();
-        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        const decoded = await audioCtx.decodeAudioData(buffer);
+        const targetRate = 24000;
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)({
+          sampleRate: targetRate
+        });
+        let decoded = await audioCtx.decodeAudioData(buffer);
+        if (decoded.sampleRate !== targetRate) {
+          const resampleCtx = new OfflineAudioContext(1, decoded.length, targetRate);
+          const source = resampleCtx.createBufferSource();
+          source.buffer = decoded;
+          source.connect(resampleCtx.destination);
+          source.start(0);
+          decoded = await resampleCtx.startRendering();
+        }
         const data = decoded.getChannelData(0);
         statusEl.textContent = `Loaded ${word}`;
 
@@ -640,16 +679,27 @@
 
         const recomposed = new Float32Array(data.length);
         let totalCompressedBytes = 0;
+        let totalEntropyBytes = 0;
         let totalHuffmanBytes = null;
         const sharedDeltas = [];
         const bandDeltaInfo = [];
         for (let i = 0; i < activeBands.length; i++) {
           const band = activeBands[i];
+          const overrideRaw = downsampleSelects[i]?.value || band.downsample;
+          if (overrideRaw === "omit") {
+            bandStats[i].textContent = "omitted";
+            continue;
+          }
+          const override = Number(overrideRaw);
+          const downsampleFactor = Number.isFinite(override) ? override : band.downsample;
           const panelTitle = bandCanvases[i].parentElement.querySelector("h2");
           if (panelTitle) {
             panelTitle.textContent = `Band ${i + 1}: ${band.name} Hz`;
           }
           const bandData = await renderBand(decoded, decoded.sampleRate, band);
+          const series = mode === "lossless"
+            ? bandData
+            : downsample(bandData, downsampleFactor);
           if (
             mode === "center-delta" ||
             mode === "delta-quant" ||
@@ -657,9 +707,9 @@
             mode === "shared-delta-index" ||
             mode === "gdpc"
           ) {
-            const center = Math.floor(bandData.length / 2);
-            const left = bandData.slice(0, center + 1);
-            const right = bandData.slice(center);
+            const center = Math.floor(series.length / 2);
+            const left = series.slice(0, center + 1);
+            const right = series.slice(center);
             const leftDelta = new Float32Array(left.length - 1);
             const rightDelta = new Float32Array(right.length - 1);
             for (let j = 1; j < left.length; j++) {
@@ -686,17 +736,18 @@
               const bandBits = steps * (indexBits + valueBits) + 32;
               const bandBytes = Math.ceil(bandBits / 8);
               totalCompressedBytes += bandBytes;
-              drawWave(bandCanvases[i], bandData, "#3b5a3f");
+              drawWave(bandCanvases[i], series, "#3b5a3f");
               bandStats[i].textContent =
-                `len: ${bandData.length} | anchor: ${bandData[center].toFixed(4)} | ` +
+                `len: ${series.length} | anchor: ${series[center].toFixed(4)} | ` +
                 `L avgΔidx: ${gdpcLeft.avgIndexJump.toFixed(2)} ` +
                 `avgΔv: ${gdpcLeft.avgValueJump.toFixed(4)} | ` +
                 `R avgΔidx: ${gdpcRight.avgIndexJump.toFixed(2)} ` +
                 `avgΔv: ${gdpcRight.avgValueJump.toFixed(4)} | ` +
                 `bits: ${indexBits}+${valueBits} bytes est: ${bandBytes}` +
                 (polish ? " | polish" : "");
-              for (let j = 0; j < bandData.length; j++) {
-                recomposed[j] += bandData[j];
+              for (let j = 0; j < series.length; j++) {
+                const idx = Math.min(recomposed.length - 1, j * downsampleFactor);
+                recomposed[idx] += series[j];
               }
               continue;
             }
@@ -708,9 +759,10 @@
                 right,
                 leftDelta: leftDeltaPolished,
                 rightDelta: rightDeltaPolished,
-                bandData
+                bandData: series,
+                downsampleFactor
               });
-              drawWave(bandCanvases[i], bandData, "#3b5a3f");
+              drawWave(bandCanvases[i], series, "#3b5a3f");
               bandStats[i].textContent = "building shared codebook...";
               continue;
             }
@@ -728,7 +780,7 @@
             const compressedBits =
               leftEntropy * leftDeltaPolished.length + rightEntropy * rightDeltaPolished.length;
             const compressedBytes = Math.ceil(compressedBits / 8) + 4;
-            totalCompressedBytes += compressedBytes;
+            totalEntropyBytes += compressedBytes;
 
             if (mode === "delta-quant" || mode === "delta-quant-opt") {
               let bitsPerSample = bits;
@@ -748,6 +800,7 @@
               deltaBytes =
                 Math.ceil((leftQuant.quant.length + rightQuant.quant.length) * bitsPerSample / 8) +
                 4;
+              totalCompressedBytes += deltaBytes;
               const leftRecon = new Float32Array(left.length);
               const rightRecon = new Float32Array(right.length);
               leftRecon[0] = left[0];
@@ -759,28 +812,31 @@
                 rightRecon[j] = rightRecon[j - 1] + rightQuant.quant[j - 1] * rightQuant.scale;
               }
               for (let j = 0; j < leftRecon.length; j++) {
-                recomposed[j] += leftRecon[j];
+                const idx = Math.min(recomposed.length - 1, j * downsampleFactor);
+                recomposed[idx] += leftRecon[j];
               }
               for (let j = 1; j < rightRecon.length; j++) {
-                const idx = center + j;
+                const idx = (center + j) * downsampleFactor;
                 if (idx < recomposed.length) {
                   recomposed[idx] += rightRecon[j];
                 }
               }
-              drawWave(bandCanvases[i], bandData, "#3b5a3f");
+              drawWave(bandCanvases[i], series, "#3b5a3f");
               bandStats[i].textContent =
-                `len: ${bandData.length} | anchor: ${bandData[center].toFixed(4)} | ` +
+                `len: ${series.length} | anchor: ${series[center].toFixed(4)} | ` +
                 `LΔ H: ${leftEntropy.toFixed(2)}b RΔ H: ${rightEntropy.toFixed(2)}b | ` +
                 `bytes est: ${deltaBytes} | bytes comp: ${compressedBytes} | ` +
                 `q: int${bitsPerSample}` +
                 (polish ? " | polish" : "");
             } else {
-              for (let j = 0; j < bandData.length; j++) {
-                recomposed[j] += bandData[j];
+              for (let j = 0; j < series.length; j++) {
+                const idx = Math.min(recomposed.length - 1, j * downsampleFactor);
+                recomposed[idx] += series[j];
               }
-              drawWave(bandCanvases[i], bandData, "#3b5a3f");
+              drawWave(bandCanvases[i], series, "#3b5a3f");
+              totalCompressedBytes += compressedBytes;
               bandStats[i].textContent =
-                `len: ${bandData.length} | anchor: ${bandData[center].toFixed(4)} | ` +
+                `len: ${series.length} | anchor: ${series[center].toFixed(4)} | ` +
                 `LΔ uniq(~1e-3): ${leftStats.uniqueCount} std: ${leftStats.std.toFixed(4)} | ` +
                 `RΔ uniq(~1e-3): ${rightStats.uniqueCount} std: ${rightStats.std.toFixed(4)} | ` +
                 `LΔ H: ${leftEntropy.toFixed(2)}b RΔ H: ${rightEntropy.toFixed(2)}b | ` +
@@ -799,10 +855,10 @@
               `mean: ${stats.mean.toFixed(4)} std: ${stats.std.toFixed(4)} ` +
               `uniq(~1e-3): ${stats.uniqueCount}`;
           } else {
-            const down = downsample(bandData, band.downsample);
+            const down = series;
             const { quant, scale } = quantizeInt8(down);
             for (let j = 0; j < down.length; j++) {
-              const idx = Math.min(data.length - 1, j * band.downsample);
+              const idx = Math.min(data.length - 1, j * downsampleFactor);
               recomposed[idx] += quant[j] * scale;
             }
             drawWave(bandCanvases[i], down, "#3b5a3f");
@@ -852,7 +908,8 @@
               `LΔ H: ${leftEntropy.toFixed(2)}b RΔ H: ${rightEntropy.toFixed(2)}b | ` +
               `bytes comp: ${bandBytes} | bytes huff: ${bandHuffmanBytes}`;
             for (let j = 0; j < info.bandData.length; j++) {
-              recomposed[j] += info.bandData[j];
+              const idx = Math.min(recomposed.length - 1, j * info.downsampleFactor);
+              recomposed[idx] += info.bandData[j];
             }
           }
           fullStats.textContent += ` | bytes huff: ${totalHuffmanBytes}`;
@@ -880,6 +937,9 @@
         sizeSummary.textContent =
           `Original: ${formatBytes(rawBytes)} | ` +
           `Compressed (est): ${formatBytes(totalCompressedBytes)}`;
+        if (totalEntropyBytes > 0) {
+          sizeSummary.textContent += ` | Entropy (est): ${formatBytes(totalEntropyBytes)}`;
+        }
         if (totalHuffmanBytes !== null) {
           sizeSummary.textContent += ` | Huffman (est): ${formatBytes(totalHuffmanBytes)}`;
         }
@@ -936,7 +996,13 @@
         }
       });
       analyzeBtn.addEventListener("click", analyzeWord);
+      bandPreset.addEventListener("change", () => {
+        const preset = bandPreset.value;
+        const activeBands = bandPresets[preset] || bandPresets.speech;
+        syncDownsampleSelectors(activeBands);
+      });
       loadManifest();
+      syncDownsampleSelectors(bandPresets.harmonic, [2, 2, "omit", "omit"]);
     </script>
   </body>
 </html>
