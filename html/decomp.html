@@ -100,16 +100,21 @@
             <option value="center-delta">center-delta</option>
             <option value="delta-quant">delta-quant</option>
             <option value="delta-quant-opt">delta-quant-opt</option>
+            <option value="shared-delta-index">shared-delta-index</option>
+            <option value="gdpc">gdpc</option>
           </select>
           <label for="deltaBits">Delta bits</label>
           <select id="deltaBits">
             <option value="8">int8</option>
+            <option value="6">int6</option>
             <option value="4">int4</option>
           </select>
+          <label for="polishToggle">Polish 90%</label>
+          <input id="polishToggle" type="checkbox" />
           <label for="bandPreset">Bands</label>
           <select id="bandPreset">
             <option value="speech">speech</option>
-            <option value="harmonic">24k-aligned</option>
+            <option value="harmonic" selected>24k-aligned</option>
           </select>
           <button id="analyzeBtn">Analyze</button>
         </div>
@@ -160,6 +165,7 @@
       const analyzeBtn = document.getElementById("analyzeBtn");
       const modeSelect = document.getElementById("modeSelect");
       const deltaBits = document.getElementById("deltaBits");
+      const polishToggle = document.getElementById("polishToggle");
       const bandPreset = document.getElementById("bandPreset");
       const statusEl = document.getElementById("status");
       const sizeSummary = document.getElementById("sizeSummary");
@@ -350,6 +356,187 @@
         return { quant, scale };
       }
 
+      function quantizeDeltaInt6(delta) {
+        let peak = 0;
+        for (let i = 0; i < delta.length; i++) {
+          const v = Math.abs(delta[i]);
+          if (v > peak) peak = v;
+        }
+        const scale = peak > 0 ? peak / 31 : 1.0;
+        const quant = new Int8Array(delta.length);
+        for (let i = 0; i < delta.length; i++) {
+          quant[i] = Math.max(-32, Math.min(31, Math.round(delta[i] / scale)));
+        }
+        return { quant, scale };
+      }
+
+      function polishDeltas(delta, bandIndex, precision = 1000) {
+        if (!delta.length) {
+          return delta;
+        }
+        if (bandIndex < 2) {
+          return delta;
+        }
+        const absVals = Array.from(delta, (v) => Math.abs(v)).sort((a, b) => a - b);
+        const tailIndex = Math.floor(absVals.length * 0.9);
+        const threshold = absVals[Math.min(absVals.length - 1, tailIndex)];
+        const hist = new Map();
+        for (let i = 0; i < delta.length; i++) {
+          const key = Math.round(delta[i] * precision);
+          hist.set(key, (hist.get(key) || 0) + 1);
+        }
+        const sorted = Array.from(hist.entries()).sort((a, b) => a[1] - b[1]);
+        const total = delta.length;
+        let covered = 0;
+        const tailKeys = [];
+        for (let i = 0; i < sorted.length; i++) {
+          tailKeys.push(sorted[i][0]);
+          covered += sorted[i][1];
+          if (covered / total >= 0.1) {
+            break;
+          }
+        }
+        const keyToBin = new Map();
+        for (let i = 0; i < tailKeys.length; i += 10) {
+          const slice = tailKeys.slice(i, i + 10);
+          const avg = slice.reduce((sum, v) => sum + v, 0) / slice.length;
+          slice.forEach((key) => keyToBin.set(key, avg / precision));
+        }
+        const polished = new Float32Array(delta.length);
+        const alpha = 0.15;
+        for (let i = 0; i < delta.length; i++) {
+          const v = delta[i];
+          if (Math.abs(v) >= threshold) {
+            polished[i] = v;
+            continue;
+          }
+          const key = Math.round(v * precision);
+          if (keyToBin.has(key)) {
+            const target = keyToBin.get(key);
+            polished[i] = v * (1 - alpha) + target * alpha;
+          } else {
+            polished[i] = v;
+          }
+        }
+        return polished;
+      }
+
+      function buildSharedCodebook(deltaSets, precision = 1000) {
+        const hist = new Map();
+        let total = 0;
+        for (const deltas of deltaSets) {
+          for (let i = 0; i < deltas.length; i++) {
+            const key = Math.round(deltas[i] * precision);
+            hist.set(key, (hist.get(key) || 0) + 1);
+            total += 1;
+          }
+        }
+        const sorted = Array.from(hist.entries()).sort((a, b) => b[1] - a[1]);
+        const codebook = sorted.map(([key]) => key / precision);
+        return { codebook, hist, total };
+      }
+
+      function computeGdpcSteps(delta) {
+        const counts = new Map();
+        for (let i = 0; i < delta.length; i++) {
+          const v = Math.round(delta[i] * 1000);
+          counts.set(v, (counts.get(v) || 0) + 1);
+        }
+        let bestValue = null;
+        let bestCount = -1;
+        counts.forEach((count, value) => {
+          if (count > bestCount) {
+            bestCount = count;
+            bestValue = value;
+          }
+        });
+        const matches = [];
+        for (let i = 0; i < delta.length; i++) {
+          if (Math.round(delta[i] * 1000) === bestValue) {
+            matches.push(i);
+          }
+        }
+        const startIndex = matches.length
+          ? matches[Math.floor(matches.length / 2)]
+          : Math.floor(delta.length / 2);
+        const visited = new Uint8Array(delta.length);
+        let current = startIndex;
+        visited[current] = 1;
+        let remaining = delta.length - 1;
+        let totalCost = 0;
+        let totalIndexJump = 0;
+        let totalValueJump = 0;
+        let maxIndexJump = 0;
+        let maxValueJump = 0;
+
+        while (remaining > 0) {
+          let bestIdx = -1;
+          let bestScore = Infinity;
+          for (let i = 0; i < delta.length; i++) {
+            if (visited[i]) continue;
+            const indexJump = Math.abs(i - current);
+            const valueJump = Math.abs(delta[i] - delta[current]);
+            const score = indexJump + valueJump * 1000;
+            if (score < bestScore) {
+              bestScore = score;
+              bestIdx = i;
+            }
+          }
+          const indexJump = Math.abs(bestIdx - current);
+          const valueJump = Math.abs(delta[bestIdx] - delta[current]);
+          totalCost += bestScore;
+          totalIndexJump += indexJump;
+          totalValueJump += valueJump;
+          if (indexJump > maxIndexJump) {
+            maxIndexJump = indexJump;
+          }
+          if (valueJump > maxValueJump) {
+            maxValueJump = valueJump;
+          }
+          current = bestIdx;
+          visited[current] = 1;
+          remaining -= 1;
+        }
+        const steps = delta.length - 1;
+        return {
+          startIndex,
+          totalCost,
+          avgIndexJump: totalIndexJump / steps,
+          avgValueJump: totalValueJump / steps,
+          maxIndexJump,
+          maxValueJump
+        };
+      }
+
+      function huffmanBitsFromHistogram(hist, total) {
+        if (total <= 0) {
+          return 0;
+        }
+        const heap = [];
+        hist.forEach((count) => {
+          if (count > 0) {
+            heap.push(count);
+          }
+        });
+        if (heap.length <= 1) {
+          return total;
+        }
+        heap.sort((a, b) => a - b);
+        let cost = 0;
+        while (heap.length > 1) {
+          const a = heap.shift();
+          const b = heap.shift();
+          const sum = a + b;
+          cost += sum;
+          let idx = 0;
+          while (idx < heap.length && heap[idx] < sum) {
+            idx++;
+          }
+          heap.splice(idx, 0, sum);
+        }
+        return cost;
+      }
+
       function downsample(data, factor) {
         if (factor <= 1) {
           return data;
@@ -423,6 +610,7 @@
         const word = wordSelect.value;
         const mode = modeSelect.value;
         const bits = Number(deltaBits.value);
+        const polish = polishToggle.checked;
         const preset = bandPreset.value;
         const activeBands = bandPresets[preset] || bandPresets.speech;
         if (!word) {
@@ -452,6 +640,9 @@
 
         const recomposed = new Float32Array(data.length);
         let totalCompressedBytes = 0;
+        let totalHuffmanBytes = null;
+        const sharedDeltas = [];
+        const bandDeltaInfo = [];
         for (let i = 0; i < activeBands.length; i++) {
           const band = activeBands[i];
           const panelTitle = bandCanvases[i].parentElement.querySelector("h2");
@@ -459,7 +650,13 @@
             panelTitle.textContent = `Band ${i + 1}: ${band.name} Hz`;
           }
           const bandData = await renderBand(decoded, decoded.sampleRate, band);
-          if (mode === "center-delta" || mode === "delta-quant" || mode === "delta-quant-opt") {
+          if (
+            mode === "center-delta" ||
+            mode === "delta-quant" ||
+            mode === "delta-quant-opt" ||
+            mode === "shared-delta-index" ||
+            mode === "gdpc"
+          ) {
             const center = Math.floor(bandData.length / 2);
             const left = bandData.slice(0, center + 1);
             const right = bandData.slice(center);
@@ -471,28 +668,86 @@
             for (let j = 1; j < right.length; j++) {
               rightDelta[j - 1] = right[j] - right[j - 1];
             }
-            const leftStats = summarizeFloat(leftDelta);
-            const rightStats = summarizeFloat(rightDelta);
+            const leftDeltaPolished = polish ? polishDeltas(leftDelta, i) : leftDelta;
+            const rightDeltaPolished = polish ? polishDeltas(rightDelta, i) : rightDelta;
+            if (mode === "gdpc") {
+              const gdpcLeft = computeGdpcSteps(leftDeltaPolished);
+              const gdpcRight = computeGdpcSteps(rightDeltaPolished);
+              const indexBits = Math.ceil(
+                Math.log2(
+                  Math.max(
+                    2,
+                    Math.max(gdpcLeft.maxIndexJump, gdpcRight.maxIndexJump) + 1
+                  )
+                )
+              );
+              const valueBits = bits;
+              const steps = leftDeltaPolished.length + rightDeltaPolished.length;
+              const bandBits = steps * (indexBits + valueBits) + 32;
+              const bandBytes = Math.ceil(bandBits / 8);
+              totalCompressedBytes += bandBytes;
+              drawWave(bandCanvases[i], bandData, "#3b5a3f");
+              bandStats[i].textContent =
+                `len: ${bandData.length} | anchor: ${bandData[center].toFixed(4)} | ` +
+                `L avgΔidx: ${gdpcLeft.avgIndexJump.toFixed(2)} ` +
+                `avgΔv: ${gdpcLeft.avgValueJump.toFixed(4)} | ` +
+                `R avgΔidx: ${gdpcRight.avgIndexJump.toFixed(2)} ` +
+                `avgΔv: ${gdpcRight.avgValueJump.toFixed(4)} | ` +
+                `bits: ${indexBits}+${valueBits} bytes est: ${bandBytes}` +
+                (polish ? " | polish" : "");
+              for (let j = 0; j < bandData.length; j++) {
+                recomposed[j] += bandData[j];
+              }
+              continue;
+            }
+            if (mode === "shared-delta-index") {
+              sharedDeltas.push(leftDeltaPolished, rightDeltaPolished);
+              bandDeltaInfo.push({
+                center,
+                left,
+                right,
+                leftDelta: leftDeltaPolished,
+                rightDelta: rightDeltaPolished,
+                bandData
+              });
+              drawWave(bandCanvases[i], bandData, "#3b5a3f");
+              bandStats[i].textContent = "building shared codebook...";
+              continue;
+            }
+            const leftStats = summarizeFloat(leftDeltaPolished);
+            const rightStats = summarizeFloat(rightDeltaPolished);
             const leftHist = buildHistogram(
-              Array.from(leftDelta, (v) => Math.round(v * 1000))
+              Array.from(leftDeltaPolished, (v) => Math.round(v * 1000))
             );
             const rightHist = buildHistogram(
-              Array.from(rightDelta, (v) => Math.round(v * 1000))
+              Array.from(rightDeltaPolished, (v) => Math.round(v * 1000))
             );
-            const leftEntropy = entropyFromHistogram(leftHist, leftDelta.length);
-            const rightEntropy = entropyFromHistogram(rightHist, rightDelta.length);
-            let deltaBytes = (leftDelta.length + rightDelta.length) * 4 + 4;
+            const leftEntropy = entropyFromHistogram(leftHist, leftDeltaPolished.length);
+            const rightEntropy = entropyFromHistogram(rightHist, rightDeltaPolished.length);
+            let deltaBytes = (leftDeltaPolished.length + rightDeltaPolished.length) * 4 + 4;
             const compressedBits =
-              leftEntropy * leftDelta.length + rightEntropy * rightDelta.length;
+              leftEntropy * leftDeltaPolished.length + rightEntropy * rightDeltaPolished.length;
             const compressedBytes = Math.ceil(compressedBits / 8) + 4;
             totalCompressedBytes += compressedBytes;
 
             if (mode === "delta-quant" || mode === "delta-quant-opt") {
-              const useInt4 = bits === 4;
-              const leftQuant = useInt4 ? quantizeDeltaInt4(leftDelta) : quantizeDeltaInt8(leftDelta);
-              const rightQuant = useInt4 ? quantizeDeltaInt4(rightDelta) : quantizeDeltaInt8(rightDelta);
-              const bitsPerSample = useInt4 ? 4 : 8;
-              deltaBytes = Math.ceil((leftQuant.quant.length + rightQuant.quant.length) * bitsPerSample / 8) + 4;
+              let bitsPerSample = bits;
+              let leftQuant = null;
+              let rightQuant = null;
+              if (bits === 4) {
+                leftQuant = quantizeDeltaInt4(leftDeltaPolished);
+                rightQuant = quantizeDeltaInt4(rightDeltaPolished);
+              } else if (bits === 6) {
+                leftQuant = quantizeDeltaInt6(leftDeltaPolished);
+                rightQuant = quantizeDeltaInt6(rightDeltaPolished);
+              } else {
+                bitsPerSample = 8;
+                leftQuant = quantizeDeltaInt8(leftDeltaPolished);
+                rightQuant = quantizeDeltaInt8(rightDeltaPolished);
+              }
+              deltaBytes =
+                Math.ceil((leftQuant.quant.length + rightQuant.quant.length) * bitsPerSample / 8) +
+                4;
               const leftRecon = new Float32Array(left.length);
               const rightRecon = new Float32Array(right.length);
               leftRecon[0] = left[0];
@@ -517,7 +772,8 @@
                 `len: ${bandData.length} | anchor: ${bandData[center].toFixed(4)} | ` +
                 `LΔ H: ${leftEntropy.toFixed(2)}b RΔ H: ${rightEntropy.toFixed(2)}b | ` +
                 `bytes est: ${deltaBytes} | bytes comp: ${compressedBytes} | ` +
-                `q: ${useInt4 ? "int4" : "int8"}`;
+                `q: int${bitsPerSample}` +
+                (polish ? " | polish" : "");
             } else {
               for (let j = 0; j < bandData.length; j++) {
                 recomposed[j] += bandData[j];
@@ -528,7 +784,8 @@
                 `LΔ uniq(~1e-3): ${leftStats.uniqueCount} std: ${leftStats.std.toFixed(4)} | ` +
                 `RΔ uniq(~1e-3): ${rightStats.uniqueCount} std: ${rightStats.std.toFixed(4)} | ` +
                 `LΔ H: ${leftEntropy.toFixed(2)}b RΔ H: ${rightEntropy.toFixed(2)}b | ` +
-                `bytes comp: ${compressedBytes}`;
+                `bytes comp: ${compressedBytes}` +
+                (polish ? " | polish" : "");
             }
           } else if (mode === "lossless") {
           for (let j = 0; j < bandData.length; j++) {
@@ -556,7 +813,57 @@
               `std: ${stats.std.toFixed(2)} uniq: ${stats.uniqueCount}`;
           }
         }
-        if (mode === "center-delta" || mode === "delta-quant" || mode === "delta-quant-opt") {
+        if (mode === "shared-delta-index") {
+          const { codebook, hist, total } = buildSharedCodebook(sharedDeltas, 1000);
+          const maxEntries = Math.pow(2, bits);
+          const cappedCodebook = codebook.slice(0, maxEntries);
+          const bitsPerIndex = Math.ceil(Math.log2(Math.max(2, cappedCodebook.length)));
+          const cappedHist = new Map();
+          let cappedTotal = 0;
+          const histSorted = Array.from(hist.entries()).sort((a, b) => b[1] - a[1]);
+          histSorted.slice(0, cappedCodebook.length).forEach(([key, count]) => {
+            cappedHist.set(key, count);
+            cappedTotal += count;
+          });
+          const huffmanBits = huffmanBitsFromHistogram(cappedHist, cappedTotal);
+          totalCompressedBytes =
+            Math.ceil((total * bitsPerIndex) / 8) + cappedCodebook.length * 4;
+          totalHuffmanBytes = Math.ceil(huffmanBits / 8) + cappedCodebook.length * 4;
+          for (let i = 0; i < bandDeltaInfo.length; i++) {
+            const info = bandDeltaInfo[i];
+            const leftHist = buildHistogram(
+              Array.from(info.leftDelta, (v) => Math.round(v * 1000))
+            );
+            const rightHist = buildHistogram(
+              Array.from(info.rightDelta, (v) => Math.round(v * 1000))
+            );
+            const leftEntropy = entropyFromHistogram(leftHist, info.leftDelta.length);
+            const rightEntropy = entropyFromHistogram(rightHist, info.rightDelta.length);
+            const bandBytes = Math.ceil(
+              (info.leftDelta.length + info.rightDelta.length) * bitsPerIndex / 8
+            ) + 4;
+            const bandHuffmanBits =
+              huffmanBitsFromHistogram(leftHist, info.leftDelta.length) +
+              huffmanBitsFromHistogram(rightHist, info.rightDelta.length);
+            const bandHuffmanBytes = Math.ceil(bandHuffmanBits / 8) + 4;
+            bandStats[i].textContent =
+              `len: ${info.bandData.length} | anchor: ${info.bandData[info.center].toFixed(4)} | ` +
+              `codebook: ${cappedCodebook.length} | bits: ${bitsPerIndex} | ` +
+              `LΔ H: ${leftEntropy.toFixed(2)}b RΔ H: ${rightEntropy.toFixed(2)}b | ` +
+              `bytes comp: ${bandBytes} | bytes huff: ${bandHuffmanBytes}`;
+            for (let j = 0; j < info.bandData.length; j++) {
+              recomposed[j] += info.bandData[j];
+            }
+          }
+          fullStats.textContent += ` | bytes huff: ${totalHuffmanBytes}`;
+        }
+        if (
+          mode === "center-delta" ||
+          mode === "delta-quant" ||
+          mode === "delta-quant-opt" ||
+          mode === "shared-delta-index" ||
+          mode === "gdpc"
+        ) {
           let maeSum = 0;
           let mseSum = 0;
           for (let i = 0; i < data.length; i++) {
@@ -573,6 +880,9 @@
         sizeSummary.textContent =
           `Original: ${formatBytes(rawBytes)} | ` +
           `Compressed (est): ${formatBytes(totalCompressedBytes)}`;
+        if (totalHuffmanBytes !== null) {
+          sizeSummary.textContent += ` | Huffman (est): ${formatBytes(totalHuffmanBytes)}`;
+        }
         const reconWav = buildWav(recomposed, decoded.sampleRate);
         if (lastRecomposedUrl) {
           URL.revokeObjectURL(lastRecomposedUrl);
