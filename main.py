@@ -48,6 +48,8 @@ def main():
     train_parser.add_argument("--hint-stride", default="4")
     train_parser.add_argument("--hint-scale", default="1.0")
     train_parser.add_argument("--disable-hints", action="store_true")
+    train_parser.add_argument("--mask-derived-prob", default="0.0")
+    train_parser.add_argument("--mask-hints-prob", default="0.0")
     train_parser.add_argument("--output-dir", default="artifacts/reconstruct")
     train_parser.add_argument("--run-id", default=None)
     train_parser.add_argument("--phrases", nargs="*", default=None)
@@ -75,6 +77,8 @@ def main():
     build_parser.add_argument("--hint-stride", default="4")
     build_parser.add_argument("--hint-scale", default="1.0")
     build_parser.add_argument("--disable-hints", action="store_true")
+    build_parser.add_argument("--mask-derived-prob", default="0.0")
+    build_parser.add_argument("--mask-hints-prob", default="0.0")
     build_parser.add_argument("--output-dir", default="artifacts/reconstruct")
     build_parser.add_argument("--demo-output", default="html/tflite_demo.html")
     build_parser.add_argument("--run-id", default=None)
@@ -143,6 +147,10 @@ def main():
         ] + extra
         if args.disable_hints:
             script_args.append("--disable-hints")
+        if args.mask_derived_prob != "0.0":
+            script_args += ["--mask-derived-prob", args.mask_derived_prob]
+        if args.mask_hints_prob != "0.0":
+            script_args += ["--mask-hints-prob", args.mask_hints_prob]
         if args.run_id:
             script_args += ["--run-id", args.run_id]
         if args.phrases:
@@ -213,6 +221,10 @@ def main():
         ]
         if args.disable_hints:
             train_args.append("--disable-hints")
+        if args.mask_derived_prob != "0.0":
+            train_args += ["--mask-derived-prob", args.mask_derived_prob]
+        if args.mask_hints_prob != "0.0":
+            train_args += ["--mask-hints-prob", args.mask_hints_prob]
         if args.run_id:
             train_args += ["--run-id", args.run_id]
         if args.phrases:

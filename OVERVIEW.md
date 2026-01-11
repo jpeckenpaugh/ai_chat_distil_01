@@ -7,6 +7,19 @@ Design explicitly supports later extension to **multiple styles** and **20–50 
 
 ---
 
+## Current Implementation (POC)
+
+The current repo implements a single lightweight reconstruction model with:
+- Inputs: derived wave (2x int16), hints (f1/f2/integral), word + phoneme features.
+- Optional masking of derived/hints to support text-only postulate.
+- Target: 24k float32 waveform (1.0s at 24 kHz).
+- Sources: TTS (macOS `say`) and mic recordings (filtered + normalized).
+
+Text-only postulate runs with derived/hints zeroed and uses word/phoneme inputs
+only (no target stats).
+
+---
+
 ## 1. Problem Framing (Closed System)
 
 We define a finite input/output universe known at training time.
@@ -318,5 +331,4 @@ No architectural change required:
 3. Implement preprocessing + fixed-length normalization
 4. Train Guided Model G + Decoder D until convergence
 5. Add Blind Model B and latent distillation
-
 

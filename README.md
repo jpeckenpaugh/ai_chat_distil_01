@@ -1,7 +1,7 @@
 # Closed-System Speech POC
 
 This repo is a proof-of-concept for reconstructing canonical speech waveforms
-for a closed set of phrases using lightweight models and TFLite-friendly ops.
+for a closed set of phrases using lightweight models and LiteRT-friendly ops.
 
 ## Quickstart
 
@@ -54,6 +54,11 @@ Validate a phrase (plays target then predicted):
 venv/bin/python main.py validate --phrase hello
 ```
 
+Run validation modes (no_hints, word_only, etc.):
+```
+venv/bin/python scripts/validate_phrase.py --phrase hello --mode no_hints --no-play
+```
+
 List available models:
 ```
 venv/bin/python main.py validate --list-models
@@ -75,9 +80,42 @@ venv/bin/python main.py dashboard --port 8080
 ```
 
 From the dashboard, you can:
-- List assets and models
-- Run validation modes
-- Start training jobs (with optional phrase subset)
+- Add words (TTS or mic)
+- Record mic audio to replace targets
+- Train models (disable hints or mask derived/hints)
+- Run validation and postulate modes
+- Generate text-only postulates (no target stats)
+
+## Mic recording (dashboard)
+
+- Words tab → select a word → Record 1s.
+- Uploads are denoised and filtered (highpass/lowpass + afftdn).
+- The mic asset replaces the word's target in `data/manifest.json`.
+- You can configure the filter in `data/manifest.json`:
+```
+"mic_filter": {
+  "enabled": true,
+  "highpass_hz": 90,
+  "lowpass_hz": 8000,
+  "denoise_nf": -25
+}
+```
+
+## Training for unseen words
+
+To make text-only postulates work, train with masking so the model learns to
+operate when derived/hints are missing:
+```
+venv/bin/python main.py train --mask-derived-prob 0.5 --mask-hints-prob 0.5
+```
+
+## Postulate text-only
+
+Use the dashboard Postulate tab and select:
+- Source: `text`
+- Mode: `word_only` or `no_hints` + `no_derived`
+
+This generates audio without any target or hint wave inputs.
 
 ## Files
 
@@ -88,6 +126,7 @@ From the dashboard, you can:
 - `scripts/train_reconstruct.py` - Train a small Keras model for reconstruction.
 - `scripts/eval_reconstruct.py` - Report MAE/MSE vs targets.
 - `scripts/convert_tflite.py` - Convert to TFLite and optionally check parity.
+- `scripts/validate_phrase.py` - Validate or postulate with mode controls.
 - `main.py` - CLI wrapper.
 
 ## Data layout (generated)

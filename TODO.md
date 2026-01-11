@@ -1,59 +1,56 @@
 # TODO - Closed-System Speech Canonicalization
 
 This task list follows the phases in `OVERVIEW.md` and focuses on:
-- Building the closed training data set
-- Training guided + blind models with distillation
-- Implementing a TFLite (LiteRT) friendly inference path using standard, available TensorFlow ops
+- Building the closed training data set (TTS + mic)
+- Training a lightweight reconstruction model with text-only fallback
+- Implementing a LiteRT-friendly inference path using standard TensorFlow ops
 
 ---
 
 ## Phase 0 - Project setup and data contracts
 
-- [ ] Define canonical phrase and style inventories in a config file (start with 2 phrases, 1 style).
-- [ ] Define fixed sample rate, loudness target, silence trim policy, and fixed length per phrase.
-- [ ] Add data schema docs for baseline inputs and gold targets (naming and folder layout).
-- [ ] Create a reproducible preprocessing script that enforces all normalization rules.
-- [ ] Add a simple data manifest generator (one row per wave with phrase/style IDs).
+- [x] Define canonical phrase and style inventories in a config file (start with 2 phrases, 1 style).
+- [x] Define fixed sample rate, silence trim policy, and fixed length per phrase.
+- [x] Add data schema docs for baseline inputs and gold targets (naming and folder layout).
+- [x] Create a reproducible preprocessing script that enforces all normalization rules.
+- [x] Add a simple data manifest generator (one row per wave with phrase IDs).
 
 ---
 
 ## Phase 1 - Gold target creation
 
-- [ ] Record or synthesize authoritative gold waveforms for each (phrase, style).
-- [ ] Normalize gold waves with the same preprocessing pipeline as baseline inputs.
-- [ ] Validate duration and sample count for each phrase; fail on mismatch.
+- [x] Record or synthesize authoritative gold waveforms for each phrase.
+- [x] Normalize gold waves with the same preprocessing pipeline as baseline inputs.
+- [x] Validate duration and sample count for each phrase; fail on mismatch.
 - [ ] Add checksum validation so gold targets stay immutable.
+- [x] Allow mic-recorded targets to replace TTS.
 
 ---
 
 ## Phase 2 - Baseline data generation (closed enumeration)
 
 - [ ] Enumerate Web Speech API settings (voice, rate, pitch, platform).
-- [ ] Generate baseline waves for each phrase using the full enumeration.
-- [ ] Normalize all baseline waves with the shared preprocessing pipeline.
-- [ ] Validate that each baseline wave has a matching (phrase, style) gold target.
+- [x] Generate baseline waves for each phrase using macOS `say`.
+- [x] Normalize all baseline waves with the shared preprocessing pipeline.
+- [ ] Validate that each baseline wave has a matching gold target.
 - [ ] Freeze the baseline set to guarantee the closed input universe.
 
 ---
 
-## Phase 3 - Model G (guided) and shared decoder D
+## Phase 3 - Reconstruction model
 
-- [ ] Implement encoder + decoder architecture with FiLM conditioning.
-- [ ] Ensure all ops are TFLite compatible (avoid unsupported layers).
-- [ ] Keep the model capacity focused on the closed input/output domain (no open-vocab components).
-- [ ] Train Model G + Decoder D to convergence against gold targets.
-- [ ] Track multi-resolution STFT loss and waveform L1 (if used).
-- [ ] Export a SavedModel for Model G + Decoder D.
+- [x] Implement a compact Conv1D reconstruction model.
+- [x] Ensure all ops are LiteRT compatible (conv/relu/add/tanh).
+- [x] Train on derived + hints + word/phoneme features.
+- [x] Add masking for derived/hints to support text-only postulate.
+- [x] Export SavedModel + .keras + .tflite.
 
 ---
 
-## Phase 4 - Model B (blind) with distillation
+## Phase 4 - Text-only robustness
 
-- [ ] Add blind encoder that predicts latent z without phrase/style input.
-- [ ] Add latent distillation loss against guided latent z.
-- [ ] Train Model B while freezing or slowing Model G (as per schedule).
-- [ ] Validate parity between guided and blind outputs on the closed set.
-- [ ] Export a SavedModel for Model B + Decoder D.
+- [ ] Evaluate text-only postulate quality for unseen words.
+- [ ] Tune masking probabilities for best tradeoff.
 
 ---
 
@@ -63,8 +60,8 @@ This task list follows the phases in `OVERVIEW.md` and focuses on:
 - [ ] Ensure model inputs are fixed-shape or use supported dynamic shapes.
 - [ ] Use `venv/bin/python` and `venv/bin/pip` for TensorFlow/LiteRT tooling.
 - [ ] Constrain the model to the widest available standard op set for web/mobile (built-in TFLite ops, no custom ops).
-- [ ] Convert SavedModels to TFLite using `tf.lite.TFLiteConverter` (LiteRT 2.0).
-- [ ] Validate TFLite outputs match SavedModel outputs within tolerance.
+- [x] Convert SavedModels to TFLite using `tf.lite.TFLiteConverter`.
+- [x] Validate TFLite outputs match SavedModel outputs within tolerance.
 - [ ] Document the runtime contract (input waveform format, phrase/style IDs).
 - [ ] Verify web deployment path for LiteRT 2.0 (model load, inference, and ops coverage).
 

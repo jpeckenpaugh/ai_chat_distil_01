@@ -191,6 +191,8 @@ def run_training(payload):
     hint_stride = str(payload.get("hint_stride", 4))
     hint_scale = str(payload.get("hint_scale", 1.0))
     disable_hints = bool(payload.get("disable_hints"))
+    mask_derived_prob = str(payload.get("mask_derived_prob", 0.0))
+    mask_hints_prob = str(payload.get("mask_hints_prob", 0.0))
     phrases = payload.get("phrases") or []
 
     log_path = os.path.join("artifacts/train_jobs", f"{run_id}.log")
@@ -214,6 +216,10 @@ def run_training(payload):
     ]
     if disable_hints:
         cmd.append("--disable-hints")
+    if mask_derived_prob != "0.0":
+        cmd += ["--mask-derived-prob", mask_derived_prob]
+    if mask_hints_prob != "0.0":
+        cmd += ["--mask-hints-prob", mask_hints_prob]
     if phrases:
         cmd += ["--phrases", *phrases]
 

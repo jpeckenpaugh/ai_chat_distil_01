@@ -63,6 +63,8 @@ def build_dataset(
     phrases_filter=None,
     hint_scale=1.0,
     disable_hints=False,
+    mask_derived_prob=0.0,
+    mask_hints_prob=0.0,
 ):
     phrases = list(manifest["phrases"].keys())
     if phrases_filter:
@@ -102,6 +104,10 @@ def build_dataset(
             phoneme_vec = phoneme_bow(meta.get("phonemes", []), phoneme_vocab)
 
             base = np.stack([derived_ds, f1, f2, integ], axis=-1)
+            if mask_derived_prob > 0 and np.random.rand() < mask_derived_prob:
+                base[:, 0] = 0.0
+            if mask_hints_prob > 0 and np.random.rand() < mask_hints_prob:
+                base[:, 1:] = 0.0
             word_block = np.tile(word_vec[None, :], (target_len, 1))
             phoneme_block = np.tile(phoneme_vec[None, :], (target_len, 1))
             features = np.concatenate([base, word_block, phoneme_block], axis=-1)
@@ -152,6 +158,8 @@ def main():
     parser.add_argument("--hint-stride", type=int, default=4)
     parser.add_argument("--hint-scale", type=float, default=1.0)
     parser.add_argument("--disable-hints", action="store_true")
+    parser.add_argument("--mask-derived-prob", type=float, default=0.0)
+    parser.add_argument("--mask-hints-prob", type=float, default=0.0)
     parser.add_argument("--output-dir", default="artifacts/reconstruct")
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--phrases", nargs="*", default=None)
@@ -170,6 +178,8 @@ def main():
         phrases_filter=args.phrases,
         hint_scale=args.hint_scale,
         disable_hints=args.disable_hints,
+        mask_derived_prob=args.mask_derived_prob,
+        mask_hints_prob=args.mask_hints_prob,
     )
     dataset = dataset.repeat().batch(args.batch_size)
 
@@ -196,6 +206,8 @@ def main():
         "hint_stride": args.hint_stride,
         "hint_scale": args.hint_scale,
         "disable_hints": args.disable_hints,
+        "mask_derived_prob": args.mask_derived_prob,
+        "mask_hints_prob": args.mask_hints_prob,
         "phrases": args.phrases or list(word_to_id.keys()),
         "word_count": len(word_to_id),
         "phoneme_count": len(phoneme_vocab),

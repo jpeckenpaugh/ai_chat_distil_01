@@ -35,15 +35,35 @@
         font-size: 1.3rem;
       }
       .grid {
-        display: grid;
-        gap: 18px;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        display: block;
       }
       .panel {
         background: var(--panel);
         border-radius: 18px;
         padding: 20px;
         box-shadow: 0 12px 24px rgba(0, 0, 0, 0.12);
+      }
+      .panel.hidden {
+        display: none;
+      }
+      .tabs {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 18px;
+      }
+      .tab {
+        border: 1px solid #4b443f;
+        background: #ede4d1;
+        color: #1f1713;
+        padding: 8px 12px;
+        border-radius: 999px;
+        font-size: 0.85rem;
+        cursor: pointer;
+      }
+      .tab.active {
+        background: #1f1713;
+        color: #f7f1e3;
       }
       .row {
         display: flex;
@@ -130,8 +150,9 @@
   <body>
     <main>
       <h1>Closed-System Dashboard</h1>
+      <div class="tabs" id="tabBar"></div>
       <div class="grid">
-        <section class="panel">
+        <section class="panel" data-tab="Words">
           <h2>Words</h2>
           <div class="status" id="assetsStatus">Loading...</div>
           <div id="assetsList"></div>
@@ -146,6 +167,9 @@
           <div class="row">
             <button id="addWordBtn">Add word</button>
           </div>
+          <div class="row">
+            <button id="autoPopulateBtn">Auto populate</button>
+          </div>
           <div class="status" id="addWordStatus"></div>
           <div class="row" style="margin-top: 16px;">
             <label for="micWord">Mic word</label>
@@ -156,7 +180,7 @@
           </div>
           <div class="status" id="micStatus"></div>
         </section>
-        <section class="panel">
+        <section class="panel" data-tab="Training">
           <h2>Training</h2>
           <div class="row">
             <label for="trainPhrases">Phrases</label>
@@ -184,6 +208,26 @@
             </select>
           </div>
           <div class="row">
+            <label for="maskDerivedProb">Mask derived</label>
+            <select id="maskDerivedProb">
+              <option value="0.0">0.0</option>
+              <option value="0.25">0.25</option>
+              <option value="0.5" selected>0.5</option>
+              <option value="0.75">0.75</option>
+              <option value="1.0">1.0</option>
+            </select>
+          </div>
+          <div class="row">
+            <label for="maskHintsProb">Mask hints</label>
+            <select id="maskHintsProb">
+              <option value="0.0">0.0</option>
+              <option value="0.25">0.25</option>
+              <option value="0.5" selected>0.5</option>
+              <option value="0.75">0.75</option>
+              <option value="1.0">1.0</option>
+            </select>
+          </div>
+          <div class="row">
             <label for="disableHints">Disable hints</label>
             <input id="disableHints" type="checkbox" />
           </div>
@@ -197,12 +241,12 @@
           <div class="status" id="trainStatus">Idle.</div>
           <div class="status" id="trainLog"></div>
         </section>
-        <section class="panel">
+        <section class="panel" data-tab="Models">
           <h2>Models</h2>
           <div class="status" id="modelsStatus">Loading...</div>
           <ul id="modelsList"></ul>
         </section>
-        <section class="panel">
+        <section class="panel" data-tab="Validate">
           <h2>Validate</h2>
           <div class="row">
             <label for="phraseSelect">Phrase</label>
@@ -238,7 +282,7 @@
           <div id="metrics"></div>
           <div id="audioOutputs"></div>
         </section>
-        <section class="panel">
+        <section class="panel" data-tab="Postulate">
           <h2>Postulate</h2>
           <div class="row">
             <label for="postulateWord">Word</label>
@@ -269,6 +313,7 @@
               <option value="manifest">manifest</option>
               <option value="mic">mic</option>
               <option value="tts">tts</option>
+              <option value="text">text</option>
             </select>
           </div>
           <div class="row">
@@ -286,7 +331,7 @@
           <div id="postulateMetrics"></div>
           <div id="postulateAudio"></div>
         </section>
-        <section class="panel">
+        <section class="panel" data-tab="Maintenance">
           <h2>Maintenance</h2>
           <div class="row">
             <button id="flushBtn">Flush cache</button>
@@ -332,6 +377,7 @@
       const newWord = document.getElementById("newWord");
       const newPhonemes = document.getElementById("newPhonemes");
       const addWordBtn = document.getElementById("addWordBtn");
+      const autoPopulateBtn = document.getElementById("autoPopulateBtn");
       const addWordStatus = document.getElementById("addWordStatus");
       const micWord = document.getElementById("micWord");
       const micRecordBtn = document.getElementById("micRecordBtn");
@@ -341,6 +387,8 @@
       const trainRunId = document.getElementById("trainRunId");
       const trainHintScale = document.getElementById("trainHintScale");
       const disableHints = document.getElementById("disableHints");
+      const maskDerivedProb = document.getElementById("maskDerivedProb");
+      const maskHintsProb = document.getElementById("maskHintsProb");
       const trainBtn = document.getElementById("trainBtn");
       const trainStatus = document.getElementById("trainStatus");
       const trainLog = document.getElementById("trainLog");
@@ -366,6 +414,8 @@
       const postulateStatus = document.getElementById("postulateStatus");
       const postulateMetrics = document.getElementById("postulateMetrics");
       const postulateAudio = document.getElementById("postulateAudio");
+      const panels = Array.from(document.querySelectorAll(".panel[data-tab]"));
+      const tabBar = document.getElementById("tabBar");
 
       let manifestCache = null;
       let assetsCache = null;
@@ -532,6 +582,21 @@
             <div class="metric">tflite corr: ${data.tflite_stats.corr.toFixed(6)}</div>
           `;
         }
+        if (Number.isFinite(data.hinted_bytes)) {
+          metrics.innerHTML += `
+            <div class="metric">hinted bytes: ${data.hinted_bytes}</div>
+          `;
+        }
+        if (Number.isFinite(data.generated_bytes)) {
+          metrics.innerHTML += `
+            <div class="metric">generated bytes: ${data.generated_bytes}</div>
+          `;
+        }
+        if (data.effective_hints_used !== undefined) {
+          metrics.innerHTML += `
+            <div class="metric">hints used: ${data.effective_hints_used}</div>
+          `;
+        }
         const targetAudio = document.createElement("audio");
         targetAudio.controls = true;
         targetAudio.src = `/api/file?path=${encodeURIComponent(data.target_path)}`;
@@ -586,12 +651,16 @@
           return;
         }
         postulateStatus.textContent = data.word_known ? "Done (known word)." : "Done (unseen word).";
-        const keras = data.keras_stats;
-        postulateMetrics.innerHTML = `
-          <div class="metric">keras mae: ${keras.mae.toFixed(6)}</div>
-          <div class="metric">keras mse: ${keras.mse.toFixed(6)}</div>
-          <div class="metric">keras corr: ${keras.corr.toFixed(6)}</div>
-        `;
+        if (data.keras_stats) {
+          const keras = data.keras_stats;
+          postulateMetrics.innerHTML = `
+            <div class="metric">keras mae: ${keras.mae.toFixed(6)}</div>
+            <div class="metric">keras mse: ${keras.mse.toFixed(6)}</div>
+            <div class="metric">keras corr: ${keras.corr.toFixed(6)}</div>
+          `;
+        } else {
+          postulateMetrics.textContent = "No target stats (generate-only).";
+        }
         if (data.tflite_stats) {
           postulateMetrics.innerHTML += `
             <div class="metric">tflite mae: ${data.tflite_stats.mae.toFixed(6)}</div>
@@ -599,14 +668,51 @@
             <div class="metric">tflite corr: ${data.tflite_stats.corr.toFixed(6)}</div>
           `;
         }
-        const targetAudio = document.createElement("audio");
-        targetAudio.controls = true;
-        targetAudio.src = `/api/file?path=${encodeURIComponent(data.target_path)}`;
+        if (Number.isFinite(data.hinted_bytes)) {
+          postulateMetrics.innerHTML += `
+            <div class="metric">hinted bytes: ${data.hinted_bytes}</div>
+          `;
+        }
+        if (Number.isFinite(data.generated_bytes)) {
+          postulateMetrics.innerHTML += `
+            <div class="metric">generated bytes: ${data.generated_bytes}</div>
+          `;
+        }
+        if (data.effective_hints_used !== undefined) {
+          postulateMetrics.innerHTML += `
+            <div class="metric">hints used: ${data.effective_hints_used}</div>
+          `;
+        }
+        if (data.tokens) {
+          postulateMetrics.innerHTML += `
+            <div class="metric">tokens: ${data.tokens.join(" ")}</div>
+          `;
+        }
+        if (Number.isFinite(data.phoneme_count)) {
+          postulateMetrics.innerHTML += `
+            <div class="metric">phoneme count: ${data.phoneme_count}</div>
+          `;
+        }
+        if (Number.isFinite(data.pred_peak)) {
+          postulateMetrics.innerHTML += `
+            <div class="metric">pred peak: ${data.pred_peak.toFixed(6)}</div>
+          `;
+        }
+        if (Number.isFinite(data.pred_rms)) {
+          postulateMetrics.innerHTML += `
+            <div class="metric">pred rms: ${data.pred_rms.toFixed(6)}</div>
+          `;
+        }
         const kerasAudio = document.createElement("audio");
         kerasAudio.controls = true;
         kerasAudio.src = `/api/file?path=${encodeURIComponent(data.keras_path)}`;
-        postulateAudio.appendChild(document.createTextNode("Target"));
-        postulateAudio.appendChild(targetAudio);
+        if (data.target_path) {
+          const targetAudio = document.createElement("audio");
+          targetAudio.controls = true;
+          targetAudio.src = `/api/file?path=${encodeURIComponent(data.target_path)}`;
+          postulateAudio.appendChild(document.createTextNode("Target"));
+          postulateAudio.appendChild(targetAudio);
+        }
         postulateAudio.appendChild(document.createTextNode("Keras"));
         postulateAudio.appendChild(kerasAudio);
         if (data.tflite_path) {
@@ -627,6 +733,8 @@
           epochs: Number(trainEpochs.value),
           hint_scale: Number(trainHintScale.value),
           disable_hints: disableHints.checked,
+          mask_derived_prob: Number(maskDerivedProb.value),
+          mask_hints_prob: Number(maskHintsProb.value),
           run_id: trainRunId.value || null
         };
         const res = await fetch("/api/train", {
@@ -802,9 +910,30 @@
         }
       }
 
+      async function autoPopulateWords() {
+        const words = ["hello", "goodbye", "yes", "no"];
+        addWordStatus.textContent = "Adding default words...";
+        for (const word of words) {
+          const res = await fetch("/api/word", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ word })
+          });
+          const data = await res.json();
+          if (data.error && !data.error.includes("already exists")) {
+            addWordStatus.textContent = data.error;
+            return;
+          }
+        }
+        addWordStatus.textContent = "Added: hello, goodbye, yes, no";
+        await loadManifest();
+        await loadAssets();
+      }
+
       runBtn.addEventListener("click", runValidation);
       postulateBtn.addEventListener("click", runPostulate);
       addWordBtn.addEventListener("click", addWord);
+      autoPopulateBtn.addEventListener("click", autoPopulateWords);
       micRecordBtn.addEventListener("click", startMicRecord);
       selectAllWords.addEventListener("click", () => {
         Array.from(trainPhrases.options).forEach((option) => {
@@ -841,7 +970,8 @@
         const phrases = selected.length ? selected.join("-") : "all";
         const epochs = trainEpochs.value;
         const hint = disableHints.checked ? "nohints" : `h${trainHintScale.value}`;
-        return `run_${epochs}_${hint}_${phrases}`;
+        const mask = `md${maskDerivedProb.value}_mh${maskHintsProb.value}`;
+        return `run_${epochs}_${hint}_${mask}_${phrases}`;
       }
 
       function updateRunId() {
@@ -861,10 +991,37 @@
       trainHintScale.addEventListener("change", updateRunId);
       disableHints.addEventListener("change", updateRunId);
       trainPhrases.addEventListener("change", updateRunId);
+      maskDerivedProb.addEventListener("change", updateRunId);
+      maskHintsProb.addEventListener("change", updateRunId);
+
+      function setActiveTab(name) {
+        panels.forEach((panel) => {
+          const active = panel.dataset.tab === name;
+          panel.classList.toggle("hidden", !active);
+        });
+        Array.from(tabBar.children).forEach((button) => {
+          button.classList.toggle("active", button.dataset.tab === name);
+        });
+      }
+
+      function buildTabs() {
+        panels.forEach((panel) => {
+          const name = panel.dataset.tab;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "tab";
+          button.dataset.tab = name;
+          button.textContent = name;
+          button.addEventListener("click", () => setActiveTab(name));
+          tabBar.appendChild(button);
+        });
+        setActiveTab("Words");
+      }
 
       loadManifest();
       loadAssets();
       loadModels();
+      buildTabs();
     </script>
   </body>
 </html>
