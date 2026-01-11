@@ -619,6 +619,12 @@
           option.textContent = phrase;
           wordSelect.appendChild(option);
         });
+        const params = new URLSearchParams(window.location.search);
+        const wordParam = params.get("word");
+        if (wordParam) {
+          wordSelect.value = wordParam;
+          analyzeWord();
+        }
       }
 
       function formatBytes(bytes) {

@@ -60,6 +60,7 @@ def assets_stats(manifest_path):
     if not manifest or "phrases" not in manifest:
         return {}
     phrases = {}
+    bands_dir = os.path.join("data", "derived")
     for phrase, meta in manifest["phrases"].items():
         items = {
             "target_wav": file_size(meta.get("target_wav", "")),
@@ -67,11 +68,35 @@ def assets_stats(manifest_path):
             "derived_int16": file_size(meta.get("derived_int16_npy", "")),
             "phonemes": file_size(meta.get("phonemes_path", "")),
         }
+        items["bands_meta"] = file_size(
+            os.path.join(bands_dir, f"{phrase}_bands_meta.json")
+        )
+        for bit in ("int4", "int6", "int8"):
+            items[f"band1_{bit}"] = file_size(
+                os.path.join(bands_dir, f"{phrase}_band1_{bit}.npy")
+            )
+            items[f"band2_{bit}"] = file_size(
+                os.path.join(bands_dir, f"{phrase}_band2_{bit}.npy")
+            )
         hints = meta.get("hints_int16_npy", {})
         for name, path in hints.items():
             items[f"hint_{name}"] = file_size(path)
-        total = sum(size for size in items.values() if size is not None)
-        phrases[phrase] = {"total_bytes": total, "items": items}
+        full_total = sum(size for size in items.values() if size is not None)
+        band_total = None
+        for bit in ("int4", "int6", "int8"):
+            b1 = items.get(f"band1_{bit}")
+            b2 = items.get(f"band2_{bit}")
+            if b1 is not None and b2 is not None:
+                meta_size = items.get("bands_meta") or 0
+                band_total = b1 + b2 + meta_size
+                break
+        total = band_total if band_total is not None else full_total
+        phrases[phrase] = {
+            "total_bytes": total,
+            "total_bytes_full": full_total,
+            "total_bytes_bands": band_total,
+            "items": items,
+        }
     return phrases
 
 
@@ -186,6 +211,10 @@ def is_running(pid):
 
 def run_training(payload):
     run_id = payload.get("run_id") or f"run_{int(time())}"
+    if len(run_id) > 80:
+        import hashlib
+        digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:8]
+        run_id = f"{run_id[:60].rstrip('-')}_h{digest}"
     epochs = str(payload.get("epochs", 100))
     batch_size = str(payload.get("batch_size", 2))
     hint_stride = str(payload.get("hint_stride", 4))
@@ -193,6 +222,12 @@ def run_training(payload):
     disable_hints = bool(payload.get("disable_hints"))
     mask_derived_prob = str(payload.get("mask_derived_prob", 0.0))
     mask_hints_prob = str(payload.get("mask_hints_prob", 0.0))
+    target_mode = payload.get("target_mode", "full")
+    band_downsample = str(payload.get("band_downsample", 2))
+    band_bits = str(payload.get("band_bits", 4))
+    channels = str(payload.get("channels", 64))
+    word_embed_dim = str(payload.get("word_embed_dim", 16))
+    phoneme_embed_dim = str(payload.get("phoneme_embed_dim", 16))
     phrases = payload.get("phrases") or []
 
     log_path = os.path.join("artifacts/train_jobs", f"{run_id}.log")
@@ -202,7 +237,7 @@ def run_training(payload):
     cmd = [
         sys.executable,
         os.path.join(os.path.dirname(__file__), "..", "main.py"),
-        "train",
+        "build",
         "--epochs",
         epochs,
         "--batch-size",
@@ -211,6 +246,20 @@ def run_training(payload):
         hint_stride,
         "--hint-scale",
         hint_scale,
+        "--channels",
+        channels,
+        "--word-embed-dim",
+        word_embed_dim,
+        "--phoneme-embed-dim",
+        phoneme_embed_dim,
+        "--target-mode",
+        target_mode,
+        "--band-downsample",
+        band_downsample,
+        "--band-bits",
+        band_bits,
+        "--demo-output",
+        "html/tflite_demo.html",
         "--run-id",
         run_id,
     ]
@@ -237,6 +286,9 @@ def run_training(payload):
         "start_time": int(time()),
         "phrases": phrases,
         "disable_hints": disable_hints,
+        "target_mode": target_mode,
+        "band_downsample": band_downsample,
+        "band_bits": band_bits,
     }
     save_job(run_id, job)
     return job
@@ -318,6 +370,7 @@ def mic_filter_config(manifest):
 
 
 ALLOWED_FILE_PREFIXES = [
+    os.path.realpath("data/derived"),
     os.path.realpath("data/targets"),
     os.path.realpath("artifacts/validate"),
     os.path.realpath("artifacts/train_jobs"),

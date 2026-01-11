@@ -32,19 +32,7 @@
       }
       h2 {
         margin: 0 0 12px;
-        font-size: 1.3rem;
-      }
-      .grid {
-        display: block;
-      }
-      .panel {
-        background: var(--panel);
-        border-radius: 18px;
-        padding: 20px;
-        box-shadow: 0 12px 24px rgba(0, 0, 0, 0.12);
-      }
-      .panel.hidden {
-        display: none;
+        font-size: 1.2rem;
       }
       .tabs {
         display: flex;
@@ -65,6 +53,16 @@
         background: #1f1713;
         color: #f7f1e3;
       }
+      .panel {
+        background: var(--panel);
+        border-radius: 18px;
+        padding: 20px;
+        box-shadow: 0 12px 24px rgba(0, 0, 0, 0.12);
+        margin-bottom: 18px;
+      }
+      .panel.hidden {
+        display: none;
+      }
       .row {
         display: flex;
         flex-wrap: wrap;
@@ -77,7 +75,7 @@
         letter-spacing: 0.12em;
         color: var(--muted);
       }
-      select, button {
+      select, button, input {
         padding: 10px 14px;
         border-radius: 10px;
         border: 1px solid #d7cfc1;
@@ -95,7 +93,7 @@
       }
       .metric {
         font-family: "SF Mono", "Menlo", monospace;
-        font-size: 0.95rem;
+        font-size: 0.9rem;
       }
       audio {
         width: 100%;
@@ -117,7 +115,7 @@
         background: var(--panel);
         border-radius: 16px;
         padding: 20px;
-        max-width: 520px;
+        max-width: 680px;
         width: 100%;
         box-shadow: 0 20px 40px rgba(0, 0, 0, 0.2);
       }
@@ -151,195 +149,169 @@
     <main>
       <h1>Closed-System Dashboard</h1>
       <div class="tabs" id="tabBar"></div>
-      <div class="grid">
-        <section class="panel" data-tab="Words">
-          <h2>Words</h2>
-          <div class="status" id="assetsStatus">Loading...</div>
-          <div id="assetsList"></div>
-          <div class="row" style="margin-top: 12px;">
-            <label for="newWord">Add word</label>
-            <input id="newWord" type="text" placeholder="hello" />
-          </div>
-          <div class="row">
-            <label for="newPhonemes">Phonemes (optional)</label>
-            <input id="newPhonemes" type="text" placeholder="HH AH0 L OW1" />
-          </div>
-          <div class="row">
-            <button id="addWordBtn">Add word</button>
-          </div>
-          <div class="row">
-            <button id="autoPopulateBtn">Auto populate</button>
-          </div>
-          <div class="status" id="addWordStatus"></div>
-          <div class="row" style="margin-top: 16px;">
-            <label for="micWord">Mic word</label>
-            <select id="micWord"></select>
-          </div>
-          <div class="row">
-            <button id="micRecordBtn">Record 1s</button>
-          </div>
-          <div class="status" id="micStatus"></div>
-        </section>
-        <section class="panel" data-tab="Training">
-          <h2>Training</h2>
-          <div class="row">
-            <label for="trainPhrases">Phrases</label>
-            <select id="trainPhrases" multiple></select>
-          </div>
-          <div class="row">
-            <button id="selectAllWords">Select all</button>
-          </div>
-          <div class="row">
-            <label for="trainEpochs">Epochs</label>
-            <select id="trainEpochs">
-              <option value="100">100</option>
-              <option value="500">500</option>
-              <option value="1000">1000</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="trainHintScale">Hint scale</label>
-            <select id="trainHintScale">
-              <option value="1.0">1.0</option>
-              <option value="0.5">0.5</option>
-              <option value="0.2">0.2</option>
-              <option value="0.1">0.1</option>
-              <option value="0.0">0.0</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="maskDerivedProb">Mask derived</label>
-            <select id="maskDerivedProb">
-              <option value="0.0">0.0</option>
-              <option value="0.25">0.25</option>
-              <option value="0.5" selected>0.5</option>
-              <option value="0.75">0.75</option>
-              <option value="1.0">1.0</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="maskHintsProb">Mask hints</label>
-            <select id="maskHintsProb">
-              <option value="0.0">0.0</option>
-              <option value="0.25">0.25</option>
-              <option value="0.5" selected>0.5</option>
-              <option value="0.75">0.75</option>
-              <option value="1.0">1.0</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="disableHints">Disable hints</label>
-            <input id="disableHints" type="checkbox" />
-          </div>
-          <div class="row">
-            <label for="trainRunId">Run ID</label>
-            <input id="trainRunId" type="text" placeholder="run_1000e" />
-          </div>
-          <div class="row">
-            <button id="trainBtn">Start training</button>
-          </div>
-          <div class="status" id="trainStatus">Idle.</div>
-          <div class="status" id="trainLog"></div>
-        </section>
-        <section class="panel" data-tab="Models">
-          <h2>Models</h2>
-          <div class="status" id="modelsStatus">Loading...</div>
-          <ul id="modelsList"></ul>
-        </section>
-        <section class="panel" data-tab="Validate">
-          <h2>Validate</h2>
-          <div class="row">
-            <label for="phraseSelect">Phrase</label>
-            <select id="phraseSelect"></select>
-          </div>
-          <div class="row">
-            <label for="modelSelect">Model</label>
-            <select id="modelSelect"></select>
-          </div>
-          <div class="row">
-            <label for="modeSelect">Mode</label>
-            <select id="modeSelect">
-              <option value="full">full</option>
-              <option value="no_hints">no_hints</option>
-              <option value="no_derived">no_derived</option>
-              <option value="no_word">no_word</option>
-              <option value="no_phonemes">no_phonemes</option>
-              <option value="word_only">word_only</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="validateCleanup">Post cleanup</label>
-            <input id="validateCleanup" type="checkbox" checked />
-          </div>
-          <div class="row">
-            <label for="validateRms">RMS normalize</label>
-            <input id="validateRms" type="checkbox" checked />
-          </div>
-          <div class="row">
-            <button id="runBtn">Run validation</button>
-          </div>
-          <div class="status" id="validateStatus">Idle.</div>
-          <div id="metrics"></div>
-          <div id="audioOutputs"></div>
-        </section>
-        <section class="panel" data-tab="Postulate">
-          <h2>Postulate</h2>
-          <div class="row">
-            <label for="postulateWord">Word</label>
-            <input id="postulateWord" type="text" placeholder="postulate" />
-          </div>
-          <div class="row">
-            <label for="postulatePhonemes">Phonemes (optional)</label>
-            <input id="postulatePhonemes" type="text" placeholder="P AA1 S CH AH0 L EY2 T" />
-          </div>
-          <div class="row">
-            <label for="postulateModel">Model</label>
-            <select id="postulateModel"></select>
-          </div>
-          <div class="row">
-            <label for="postulateMode">Mode</label>
-            <select id="postulateMode">
-              <option value="full">full</option>
-              <option value="no_hints">no_hints</option>
-              <option value="no_derived">no_derived</option>
-              <option value="no_word">no_word</option>
-              <option value="no_phonemes">no_phonemes</option>
-              <option value="word_only">word_only</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="postulateSource">Source</label>
-            <select id="postulateSource">
-              <option value="manifest">manifest</option>
-              <option value="mic">mic</option>
-              <option value="tts">tts</option>
-              <option value="text">text</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="postulateCleanup">Post cleanup</label>
-            <input id="postulateCleanup" type="checkbox" checked />
-          </div>
-          <div class="row">
-            <label for="postulateRms">RMS normalize</label>
-            <input id="postulateRms" type="checkbox" checked />
-          </div>
-          <div class="row">
-            <button id="postulateBtn">Run postulate</button>
-          </div>
-          <div class="status" id="postulateStatus">Idle.</div>
-          <div id="postulateMetrics"></div>
-          <div id="postulateAudio"></div>
-        </section>
-        <section class="panel" data-tab="Maintenance">
-          <h2>Maintenance</h2>
-          <div class="row">
-            <button id="flushBtn">Flush cache</button>
-          </div>
-          <div class="status" id="flushStatus">Idle.</div>
-        </section>
-      </div>
+
+      <section class="panel" data-tab="Words">
+        <h2>Words</h2>
+        <div class="status" id="assetsStatus">Loading...</div>
+        <div id="assetsList"></div>
+        <div class="row" style="margin-top: 12px;">
+          <label for="newWord">Add word</label>
+          <input id="newWord" type="text" placeholder="hello" />
+        </div>
+        <div class="row">
+          <label for="newPhonemes">Phonemes (optional)</label>
+          <input id="newPhonemes" type="text" placeholder="HH AH0 L OW1" />
+        </div>
+        <div class="row">
+          <button id="addWordBtn">Add word</button>
+          <label for="autoPopulateCount">Auto size</label>
+          <select id="autoPopulateCount">
+            <option value="4" selected>4</option>
+            <option value="16">16</option>
+            <option value="32">32</option>
+            <option value="64">64</option>
+          </select>
+          <button id="autoPopulateBtn">Auto populate</button>
+        </div>
+        <div class="status" id="addWordStatus"></div>
+        <div class="row" style="margin-top: 16px;">
+          <label for="micWord">Mic word</label>
+          <select id="micWord"></select>
+          <button id="micRecordBtn">Record 1s</button>
+        </div>
+        <div class="status" id="micStatus"></div>
+      </section>
+
+      <section class="panel" data-tab="Training">
+        <h2>Training (Word + Phonemes → Bands 1+2)</h2>
+        <div class="row">
+          <label for="trainPhrases">Phrases</label>
+          <select id="trainPhrases" multiple></select>
+          <button id="selectAllWords">Select all</button>
+        </div>
+        <div class="row">
+          <label for="trainEpochs">Epochs</label>
+          <select id="trainEpochs">
+            <option value="100">100</option>
+            <option value="500">500</option>
+            <option value="1000">1000</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="trainBandDownsample">Band downsample</label>
+          <select id="trainBandDownsample">
+            <option value="1">1x</option>
+            <option value="2" selected>2x</option>
+            <option value="4">4x</option>
+          </select>
+          <label for="trainBandBits">Band bits</label>
+          <select id="trainBandBits">
+            <option value="8">int8</option>
+            <option value="6">int6</option>
+            <option value="4" selected>int4</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="trainRunId">Run ID</label>
+          <input id="trainRunId" type="text" placeholder="run_100_b4d2" />
+        </div>
+        <div class="row">
+          <button id="trainBtn">Start training</button>
+        </div>
+        <div class="status" id="trainStatus">Idle.</div>
+        <div class="status" id="trainLog"></div>
+      </section>
+
+      <section class="panel" data-tab="Models">
+        <h2>Models</h2>
+        <div class="status" id="modelsStatus">Loading...</div>
+        <ul id="modelsList"></ul>
+      </section>
+
+      <section class="panel" data-tab="Validate">
+        <h2>Validate</h2>
+        <div class="row">
+          <label for="phraseSelect">Phrase</label>
+          <select id="phraseSelect"></select>
+        </div>
+        <div class="row">
+          <label for="modelSelect">Model</label>
+          <select id="modelSelect"></select>
+        </div>
+        <div class="row">
+          <label for="modeSelect">Mode</label>
+          <select id="modeSelect">
+            <option value="word_phonemes" selected>word_phonemes</option>
+            <option value="word_only">word_only</option>
+            <option value="phonemes_only">phonemes_only</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="validateCleanup">Post cleanup</label>
+          <input id="validateCleanup" type="checkbox" checked />
+          <label for="validateRms">RMS normalize</label>
+          <input id="validateRms" type="checkbox" checked />
+        </div>
+        <div class="row">
+          <button id="runBtn">Run validation</button>
+        </div>
+        <div class="status" id="validateStatus">Idle.</div>
+        <div id="metrics"></div>
+        <div id="audioOutputs"></div>
+      </section>
+
+      <section class="panel" data-tab="Postulate">
+        <h2>Postulate</h2>
+        <div class="row">
+          <label for="postulateWord">Word</label>
+          <input id="postulateWord" type="text" placeholder="postulate" />
+        </div>
+        <div class="row">
+          <label for="postulatePhonemes">Phonemes (optional)</label>
+          <input id="postulatePhonemes" type="text" placeholder="P AA1 S CH AH0 L EY2 T" />
+        </div>
+        <div class="row">
+          <label for="postulateModel">Model</label>
+          <select id="postulateModel"></select>
+        </div>
+        <div class="row">
+          <label for="postulateMode">Mode</label>
+          <select id="postulateMode">
+            <option value="word_phonemes" selected>word_phonemes</option>
+            <option value="word_only">word_only</option>
+            <option value="phonemes_only">phonemes_only</option>
+          </select>
+          <label for="postulateSource">Source</label>
+          <select id="postulateSource">
+            <option value="manifest">manifest</option>
+            <option value="mic">mic</option>
+            <option value="text">text</option>
+            <option value="tts">tts</option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="postulateCleanup">Post cleanup</label>
+          <input id="postulateCleanup" type="checkbox" checked />
+          <label for="postulateRms">RMS normalize</label>
+          <input id="postulateRms" type="checkbox" checked />
+        </div>
+        <div class="row">
+          <button id="postulateBtn">Run postulate</button>
+        </div>
+        <div class="status" id="postulateStatus">Idle.</div>
+        <div id="postulateMetrics"></div>
+        <div id="postulateAudio"></div>
+      </section>
+
+      <section class="panel" data-tab="Maintenance">
+        <h2>Maintenance</h2>
+        <div class="row">
+          <button id="flushBtn">Flush cache</button>
+        </div>
+        <div class="status" id="flushStatus">Idle.</div>
+      </section>
     </main>
+
     <div class="overlay" id="wordOverlay">
       <div class="modal">
         <h3 id="wordTitle">Word</h3>
@@ -349,6 +321,7 @@
         </div>
       </div>
     </div>
+
     <div class="overlay" id="trainOverlay">
       <div class="modal large">
         <h3>Training log</h3>
@@ -361,6 +334,8 @@
     </div>
 
     <script>
+      const panels = Array.from(document.querySelectorAll(".panel[data-tab]"));
+      const tabBar = document.getElementById("tabBar");
       const assetsStatus = document.getElementById("assetsStatus");
       const assetsList = document.getElementById("assetsList");
       const modelsStatus = document.getElementById("modelsStatus");
@@ -378,6 +353,7 @@
       const newPhonemes = document.getElementById("newPhonemes");
       const addWordBtn = document.getElementById("addWordBtn");
       const autoPopulateBtn = document.getElementById("autoPopulateBtn");
+      const autoPopulateCount = document.getElementById("autoPopulateCount");
       const addWordStatus = document.getElementById("addWordStatus");
       const micWord = document.getElementById("micWord");
       const micRecordBtn = document.getElementById("micRecordBtn");
@@ -385,10 +361,8 @@
       const trainPhrases = document.getElementById("trainPhrases");
       const trainEpochs = document.getElementById("trainEpochs");
       const trainRunId = document.getElementById("trainRunId");
-      const trainHintScale = document.getElementById("trainHintScale");
-      const disableHints = document.getElementById("disableHints");
-      const maskDerivedProb = document.getElementById("maskDerivedProb");
-      const maskHintsProb = document.getElementById("maskHintsProb");
+      const trainBandDownsample = document.getElementById("trainBandDownsample");
+      const trainBandBits = document.getElementById("trainBandBits");
       const trainBtn = document.getElementById("trainBtn");
       const trainStatus = document.getElementById("trainStatus");
       const trainLog = document.getElementById("trainLog");
@@ -414,8 +388,6 @@
       const postulateStatus = document.getElementById("postulateStatus");
       const postulateMetrics = document.getElementById("postulateMetrics");
       const postulateAudio = document.getElementById("postulateAudio");
-      const panels = Array.from(document.querySelectorAll(".panel[data-tab]"));
-      const tabBar = document.getElementById("tabBar");
 
       let manifestCache = null;
       let assetsCache = null;
@@ -424,6 +396,30 @@
       let runIdAuto = true;
       let micStream = null;
       const recordDurationMs = 1200;
+
+      function setActiveTab(name) {
+        panels.forEach((panel) => {
+          const active = panel.dataset.tab === name;
+          panel.classList.toggle("hidden", !active);
+        });
+        Array.from(tabBar.children).forEach((button) => {
+          button.classList.toggle("active", button.dataset.tab === name);
+        });
+      }
+
+      function buildTabs() {
+        panels.forEach((panel) => {
+          const name = panel.dataset.tab;
+          const button = document.createElement("button");
+          button.type = "button";
+          button.className = "tab";
+          button.dataset.tab = name;
+          button.textContent = name;
+          button.addEventListener("click", () => setActiveTab(name));
+          tabBar.appendChild(button);
+        });
+        setActiveTab("Words");
+      }
 
       async function loadManifest() {
         const res = await fetch("/api/manifest");
@@ -459,7 +455,9 @@
         Object.entries(data).forEach(([phrase, info]) => {
           const div = document.createElement("div");
           const kb = (info.total_bytes / 1024).toFixed(1);
-          div.textContent = `${phrase}: ${kb} KB`;
+          const isBand = Number.isFinite(info.total_bytes_bands);
+          const suffix = isBand ? " (banded)" : " (full)";
+          div.textContent = `${phrase}: ${kb} KB${suffix}`;
           div.style.cursor = "pointer";
           div.addEventListener("click", () => showWordDetails(phrase));
           assetsList.appendChild(div);
@@ -492,6 +490,157 @@
         await loadAssets();
       }
 
+      async function autoPopulateWords() {
+        const commonWords = [
+          "the",
+          "be",
+          "to",
+          "of",
+          "and",
+          "a",
+          "in",
+          "that",
+          "have",
+          "i",
+          "it",
+          "for",
+          "not",
+          "on",
+          "with",
+          "he",
+          "as",
+          "you",
+          "do",
+          "at",
+          "this",
+          "but",
+          "his",
+          "by",
+          "from",
+          "they",
+          "we",
+          "say",
+          "her",
+          "she",
+          "or",
+          "an",
+          "will",
+          "my",
+          "one",
+          "all",
+          "would",
+          "there",
+          "their",
+          "what",
+          "so",
+          "up",
+          "out",
+          "if",
+          "about",
+          "who",
+          "get",
+          "which",
+          "go",
+          "me",
+          "when",
+          "make",
+          "can",
+          "like",
+          "time",
+          "no",
+          "just",
+          "him",
+          "know",
+          "take",
+          "people",
+          "into",
+          "year",
+          "your",
+          "good",
+          "some"
+        ];
+        const count = Number(autoPopulateCount.value) || 4;
+        const words = commonWords.slice(0, Math.min(count, commonWords.length));
+        addWordStatus.textContent = `Adding ${words.length} words...`;
+        for (const word of words) {
+          const res = await fetch("/api/word", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ word })
+          });
+          const data = await res.json();
+          if (data.error && !data.error.includes("already exists")) {
+            addWordStatus.textContent = data.error;
+            return;
+          }
+        }
+        addWordStatus.textContent = `Added: ${words.join(", ")}`;
+        await loadManifest();
+        await loadAssets();
+      }
+
+      async function startMicRecord() {
+        const word = micWord.value;
+        if (!word) {
+          micStatus.textContent = "Select a word.";
+          return;
+        }
+        micStatus.textContent = "Requesting mic...";
+        micRecordBtn.disabled = true;
+        try {
+          if (!micStream) {
+            micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          }
+          const options = {};
+          if (MediaRecorder.isTypeSupported("audio/webm")) {
+            options.mimeType = "audio/webm";
+          }
+          const recorder = new MediaRecorder(micStream, options);
+          const chunks = [];
+          recorder.ondataavailable = (event) => {
+            if (event.data.size > 0) {
+              chunks.push(event.data);
+            }
+          };
+          recorder.onstop = async () => {
+            micStatus.textContent = "Processing...";
+            const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+            const reader = new FileReader();
+            reader.onloadend = async () => {
+              const result = reader.result;
+              const base64 = result.split(",")[1];
+              const res = await fetch("/api/upload", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  word,
+                  audio_base64: base64,
+                  mime_type: blob.type || "audio/webm"
+                })
+              });
+              const data = await res.json();
+              if (data.error) {
+                micStatus.textContent = data.error;
+              } else {
+                micStatus.textContent = `Recorded: ${word}`;
+                await loadManifest();
+                await loadAssets();
+              }
+              micRecordBtn.disabled = false;
+            };
+            reader.readAsDataURL(blob);
+          };
+          recorder.start();
+          micStatus.textContent = "Recording...";
+          setTimeout(() => {
+            recorder.stop();
+          }, recordDurationMs);
+        } catch (err) {
+          micStatus.textContent = "Mic error.";
+          micRecordBtn.disabled = false;
+        }
+      }
+
       async function loadModels() {
         const res = await fetch("/api/models");
         const data = await res.json();
@@ -505,16 +654,10 @@
           const tfliteKb = model.sizes?.tflite ? (model.sizes.tflite / 1024).toFixed(1) : "n/a";
           const epochs = model.run?.epochs ?? "n/a";
           const trainSec = model.run?.train_seconds ? model.run.train_seconds.toFixed(1) : "n/a";
-          const summary = document.createElement("span");
-          summary.textContent = `${model.id} | keras ${kerasKb} KB | tflite ${tfliteKb} KB | epochs ${epochs} | train ${trainSec}s`;
-          li.appendChild(summary);
-          if (!model.tflite_exists) {
-            const button = document.createElement("button");
-            button.textContent = "Generate";
-            button.style.marginLeft = "10px";
-            button.addEventListener("click", () => convertModel(model.id, button));
-            li.appendChild(button);
-          }
+          const targetMode = model.run?.target_mode ?? "full";
+          const bandBits = model.run?.band_bits ?? "n/a";
+          const bandDown = model.run?.band_downsample ?? "n/a";
+          li.textContent = `${model.id} | keras ${kerasKb} KB | tflite ${tfliteKb} KB | epochs ${epochs} | train ${trainSec}s | ${targetMode} b${bandBits}d${bandDown}`;
           modelsList.appendChild(li);
           const option = document.createElement("option");
           option.value = model.id;
@@ -525,30 +668,6 @@
           postOption.textContent = model.id;
           postulateModel.appendChild(postOption);
         });
-      }
-
-      async function convertModel(modelId, button) {
-        if (button) {
-          button.disabled = true;
-          button.textContent = "Generating...";
-        }
-        modelsStatus.textContent = `Generating tflite for ${modelId}...`;
-        const res = await fetch("/api/convert", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ model_id: modelId })
-        });
-        const data = await res.json();
-        if (data.error) {
-          modelsStatus.textContent = data.error;
-          if (button) {
-            button.disabled = false;
-            button.textContent = "Generate";
-          }
-          return;
-        }
-        modelsStatus.textContent = `Generating tflite for ${modelId} (pid ${data.pid})`;
-        setTimeout(loadModels, 2000);
       }
 
       async function runValidation() {
@@ -582,9 +701,13 @@
             <div class="metric">tflite corr: ${data.tflite_stats.corr.toFixed(6)}</div>
           `;
         }
-        if (Number.isFinite(data.hinted_bytes)) {
+        if (Number.isFinite(data.input_bytes)) {
           metrics.innerHTML += `
-            <div class="metric">hinted bytes: ${data.hinted_bytes}</div>
+            <div class="metric">input bytes: ${data.input_bytes}</div>
+          `;
+        } else {
+          metrics.innerHTML += `
+            <div class="metric">input bytes: not available</div>
           `;
         }
         if (Number.isFinite(data.generated_bytes)) {
@@ -668,9 +791,13 @@
             <div class="metric">tflite corr: ${data.tflite_stats.corr.toFixed(6)}</div>
           `;
         }
-        if (Number.isFinite(data.hinted_bytes)) {
+        if (Number.isFinite(data.input_bytes)) {
           postulateMetrics.innerHTML += `
-            <div class="metric">hinted bytes: ${data.hinted_bytes}</div>
+            <div class="metric">input bytes: ${data.input_bytes}</div>
+          `;
+        } else {
+          postulateMetrics.innerHTML += `
+            <div class="metric">input bytes: not available</div>
           `;
         }
         if (Number.isFinite(data.generated_bytes)) {
@@ -731,10 +858,16 @@
         const payload = {
           phrases: selected,
           epochs: Number(trainEpochs.value),
-          hint_scale: Number(trainHintScale.value),
-          disable_hints: disableHints.checked,
-          mask_derived_prob: Number(maskDerivedProb.value),
-          mask_hints_prob: Number(maskHintsProb.value),
+          hint_scale: 0.0,
+          disable_hints: true,
+          mask_derived_prob: 1.0,
+          mask_hints_prob: 1.0,
+          target_mode: "bands12",
+          band_downsample: Number(trainBandDownsample.value),
+          band_bits: Number(trainBandBits.value),
+          channels: 64,
+          word_embed_dim: 16,
+          phoneme_embed_dim: 16,
           run_id: trainRunId.value || null
         };
         const res = await fetch("/api/train", {
@@ -750,40 +883,6 @@
         trainStatus.textContent = `Running: ${data.id}`;
         trainLog.textContent = `Log: ${data.log_path}`;
         openTrainOverlay(data.id);
-      }
-
-      function showWordDetails(word) {
-        if (!manifestCache || !assetsCache) {
-          return;
-        }
-        const meta = manifestCache.phrases[word];
-        const stats = assetsCache[word];
-        if (!meta || !stats) {
-          return;
-        }
-        wordTitle.textContent = word;
-        wordDetails.innerHTML = "";
-        const items = [
-          ["phonemes", (meta.phonemes || []).join(" ")],
-          ["target_wav", stats.items?.target_wav ?? "n/a"],
-          ["target_npy", stats.items?.target_npy ?? "n/a"],
-          ["derived_int16", stats.items?.derived_int16 ?? "n/a"],
-          ["phonemes_path", meta.phonemes_path || "n/a"],
-          ["hints", Object.keys(meta.hints_int16_npy || {}).join(", ") || "n/a"]
-        ];
-        items.forEach(([label, value]) => {
-          const row = document.createElement("div");
-          row.textContent = `${label}: ${value}`;
-          wordDetails.appendChild(row);
-        });
-        if (meta.target_wav) {
-          const audio = document.createElement("audio");
-          audio.controls = true;
-          audio.src = `/api/file?path=${encodeURIComponent(meta.target_wav)}`;
-          wordDetails.appendChild(document.createTextNode("target_wav audio:"));
-          wordDetails.appendChild(audio);
-        }
-        wordOverlay.classList.add("active");
       }
 
       function openTrainOverlay(jobId) {
@@ -820,7 +919,9 @@
           trainMeta.innerHTML = `
             <div>epochs: ${meta.epochs ?? "n/a"}</div>
             <div>train_seconds: ${meta.train_seconds ? meta.train_seconds.toFixed(1) : "n/a"}</div>
-            <div>hint_scale: ${meta.hint_scale ?? "n/a"}</div>
+            <div>target_mode: ${meta.target_mode ?? "n/a"}</div>
+            <div>band_downsample: ${meta.band_downsample ?? "n/a"}</div>
+            <div>band_bits: ${meta.band_bits ?? "n/a"}</div>
             <div>phrases: ${(meta.phrases || []).join(", ")}</div>
           `;
         }
@@ -843,91 +944,292 @@
           return;
         }
         flushStatus.textContent = "Flushed.";
-        await loadManifest();
-        await loadAssets();
-        await loadModels();
+        window.location.replace(`/?reset=${Date.now()}`);
       }
 
-      async function startMicRecord() {
-        const word = micWord.value;
-        if (!word) {
-          micStatus.textContent = "Select a word.";
+      function parseNpyHeader(text) {
+        const descrMatch = text.match(/'descr':\s*'([^']+)'/);
+        const shapeMatch = text.match(/'shape':\s*\(([^)]*)\)/);
+        const descr = descrMatch ? descrMatch[1] : null;
+        const shapeText = shapeMatch ? shapeMatch[1].trim() : "";
+        const shape = shapeText
+          ? shapeText.split(",").map((s) => parseInt(s.trim(), 10)).filter((n) => !Number.isNaN(n))
+          : [];
+        return { descr, shape };
+      }
+
+      function parseNpy(buffer) {
+        const view = new DataView(buffer);
+        const magic = String.fromCharCode(
+          view.getUint8(0),
+          view.getUint8(1),
+          view.getUint8(2),
+          view.getUint8(3),
+          view.getUint8(4),
+          view.getUint8(5)
+        );
+        if (magic !== "\x93NUMPY") {
+          throw new Error("Invalid npy header");
+        }
+        const major = view.getUint8(6);
+        const headerLen = major <= 1 ? view.getUint16(8, true) : view.getUint32(8, true);
+        const offset = major <= 1 ? 10 : 12;
+        const headerText = new TextDecoder("ascii").decode(
+          buffer.slice(offset, offset + headerLen)
+        );
+        const { descr, shape } = parseNpyHeader(headerText);
+        if (!descr) {
+          throw new Error("Missing npy dtype");
+        }
+        const dataOffset = offset + headerLen;
+        const count = shape.length ? shape.reduce((a, b) => a * b, 1) : 0;
+        switch (descr) {
+          case "<u1":
+          case "|u1":
+            return new Uint8Array(buffer, dataOffset, count);
+          case "<i1":
+          case "|i1":
+            return new Int8Array(buffer, dataOffset, count);
+          case "<i2":
+            return new Int16Array(buffer, dataOffset, count);
+          case "<f4":
+            return new Float32Array(buffer, dataOffset, count);
+          default:
+            throw new Error(`Unsupported npy dtype: ${descr}`);
+        }
+      }
+
+      function unpackInt4(packed, length) {
+        const out = new Int16Array(length);
+        let idx = 0;
+        for (let i = 0; i < packed.length && idx < length; i++) {
+          const byte = packed[i];
+          const lo = byte & 0x0f;
+          const hi = (byte >> 4) & 0x0f;
+          out[idx++] = lo - 8;
+          if (idx < length) {
+            out[idx++] = hi - 8;
+          }
+        }
+        return out;
+      }
+
+      function unpackInt6(packed, length) {
+        const out = new Int16Array(length);
+        let bitPos = 0;
+        for (let i = 0; i < length; i++) {
+          const byteIdx = Math.floor(bitPos / 8);
+          const shift = bitPos % 8;
+          let val = (packed[byteIdx] >> shift) & 0x3f;
+          if (shift > 2) {
+            const next = packed[byteIdx + 1] || 0;
+            val |= (next << (8 - shift)) & 0x3f;
+          }
+          out[i] = val - 32;
+          bitPos += 6;
+        }
+        return out;
+      }
+
+      function buildWav(samples, sampleRate) {
+        const length = samples.length;
+        const buffer = new ArrayBuffer(44 + length * 2);
+        const view = new DataView(buffer);
+        const writeString = (offset, text) => {
+          for (let i = 0; i < text.length; i++) {
+            view.setUint8(offset + i, text.charCodeAt(i));
+          }
+        };
+        writeString(0, "RIFF");
+        view.setUint32(4, 36 + length * 2, true);
+        writeString(8, "WAVE");
+        writeString(12, "fmt ");
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeString(36, "data");
+        view.setUint32(40, length * 2, true);
+        let offset = 44;
+        for (let i = 0; i < length; i++) {
+          let sample = Math.max(-1, Math.min(1, samples[i]));
+          sample = Math.round(sample * 32767);
+          view.setInt16(offset, sample, true);
+          offset += 2;
+        }
+        return buffer;
+      }
+
+      async function buildBandedPreview(word, bits) {
+        if (!manifestCache) {
+          throw new Error("Manifest not loaded");
+        }
+        const sampleRate = manifestCache.sample_rate || 24000;
+        const targetSeconds = manifestCache.target_seconds || 1.0;
+        const targetLen = Math.round(sampleRate * targetSeconds);
+        const metaPath = `data/derived/${word}_bands_meta.json`;
+        const metaRes = await fetch(`/api/file?path=${encodeURIComponent(metaPath)}`);
+        if (!metaRes.ok) {
+          throw new Error(`Missing bands meta for ${word}`);
+        }
+        const meta = await metaRes.json();
+        const downsample = Number(meta.downsample || 2);
+        const bandLen = Number(meta.length || 0);
+        const bandKey = `int${bits}`;
+        let bandMeta = meta.bands?.[bandKey];
+        if (!bandMeta && meta.scale_band1 !== undefined) {
+          const metaBits = meta.bits ? `int${meta.bits}` : null;
+          if (!metaBits || metaBits === bandKey) {
+            bandMeta = {
+              scale_band1: meta.scale_band1,
+              scale_band2: meta.scale_band2
+            };
+          }
+        }
+        if (!bandMeta) {
+          throw new Error(`Missing band scale for ${bandKey}`);
+        }
+        const band1Path = `data/derived/${word}_band1_${bandKey}.npy`;
+        const band2Path = `data/derived/${word}_band2_${bandKey}.npy`;
+        const [band1Buf, band2Buf] = await Promise.all([
+          fetch(`/api/file?path=${encodeURIComponent(band1Path)}`).then((r) => r.arrayBuffer()),
+          fetch(`/api/file?path=${encodeURIComponent(band2Path)}`).then((r) => r.arrayBuffer())
+        ]);
+        const band1Raw = parseNpy(band1Buf);
+        const band2Raw = parseNpy(band2Buf);
+        let q1;
+        let q2;
+        if (bits === 4) {
+          q1 = unpackInt4(new Uint8Array(band1Raw.buffer, band1Raw.byteOffset, band1Raw.byteLength), bandLen);
+          q2 = unpackInt4(new Uint8Array(band2Raw.buffer, band2Raw.byteOffset, band2Raw.byteLength), bandLen);
+        } else if (bits === 6) {
+          q1 = unpackInt6(new Uint8Array(band1Raw.buffer, band1Raw.byteOffset, band1Raw.byteLength), bandLen);
+          q2 = unpackInt6(new Uint8Array(band2Raw.buffer, band2Raw.byteOffset, band2Raw.byteLength), bandLen);
+        } else {
+          q1 = new Int8Array(band1Raw.buffer, band1Raw.byteOffset, band1Raw.byteLength);
+          q2 = new Int8Array(band2Raw.buffer, band2Raw.byteOffset, band2Raw.byteLength);
+        }
+        const b1 = new Float32Array(bandLen);
+        const b2 = new Float32Array(bandLen);
+        for (let i = 0; i < bandLen; i++) {
+          b1[i] = q1[i] * bandMeta.scale_band1;
+          b2[i] = q2[i] * bandMeta.scale_band2;
+        }
+        const upLen = bandLen * downsample;
+        const combined = new Float32Array(targetLen);
+        for (let i = 0; i < upLen && i < targetLen; i++) {
+          const idx = Math.floor(i / downsample);
+          combined[i] = b1[idx] + b2[idx];
+        }
+        const wav = buildWav(combined, sampleRate);
+        return URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+      }
+
+      function showWordDetails(word) {
+        if (!manifestCache || !assetsCache) {
           return;
         }
-        micStatus.textContent = "Requesting mic...";
-        micRecordBtn.disabled = true;
-        try {
-          if (!micStream) {
-            micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          }
-          const options = {};
-          if (MediaRecorder.isTypeSupported("audio/webm")) {
-            options.mimeType = "audio/webm";
-          }
-          const recorder = new MediaRecorder(micStream, options);
-          const chunks = [];
-          recorder.ondataavailable = (event) => {
-            if (event.data.size > 0) {
-              chunks.push(event.data);
-            }
-          };
-          recorder.onstop = async () => {
-            micStatus.textContent = "Processing...";
-            const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
-            const reader = new FileReader();
-            reader.onloadend = async () => {
-              const result = reader.result;
-              const base64 = result.split(",")[1];
-              const res = await fetch("/api/upload", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  word,
-                  audio_base64: base64,
-                  mime_type: blob.type || "audio/webm"
-                })
-              });
-              const data = await res.json();
-              if (data.error) {
-                micStatus.textContent = data.error;
-              } else {
-                micStatus.textContent = `Recorded: ${word}`;
-                await loadManifest();
-                await loadAssets();
-              }
-              micRecordBtn.disabled = false;
-            };
-            reader.readAsDataURL(blob);
-          };
-          recorder.start();
-          micStatus.textContent = "Recording...";
-          setTimeout(() => {
-            recorder.stop();
-          }, recordDurationMs);
-        } catch (err) {
-          micStatus.textContent = "Mic error.";
-          micRecordBtn.disabled = false;
+        const meta = manifestCache.phrases[word];
+        const stats = assetsCache[word];
+        if (!meta || !stats) {
+          return;
         }
+        wordTitle.textContent = word;
+        wordDetails.innerHTML = "";
+        const items = [
+          ["phonemes", (meta.phonemes || []).join(" ")],
+          ["target_wav", stats.items?.target_wav ?? "n/a"],
+          ["target_npy_full", stats.items?.target_npy ?? "n/a"],
+          ["derived_int16_full", stats.items?.derived_int16 ?? "n/a"],
+          ["band1_int4", stats.items?.band1_int4 ?? "n/a"],
+          ["band2_int4", stats.items?.band2_int4 ?? "n/a"],
+          ["band1_int6", stats.items?.band1_int6 ?? "n/a"],
+          ["band2_int6", stats.items?.band2_int6 ?? "n/a"],
+          ["band1_int8", stats.items?.band1_int8 ?? "n/a"],
+          ["band2_int8", stats.items?.band2_int8 ?? "n/a"],
+          ["bands_meta", stats.items?.bands_meta ?? "n/a"],
+          ["phonemes_path", meta.phonemes_path || "n/a"],
+          ["hints", Object.keys(meta.hints_int16_npy || {}).join(", ") || "n/a"]
+        ];
+        items.forEach(([label, value]) => {
+          const row = document.createElement("div");
+          row.textContent = `${label}: ${value}`;
+          wordDetails.appendChild(row);
+        });
+        if (meta.target_wav) {
+          const audio = document.createElement("audio");
+          audio.controls = true;
+          audio.src = `/api/file?path=${encodeURIComponent(meta.target_wav)}`;
+          wordDetails.appendChild(document.createTextNode("target_wav audio:"));
+          wordDetails.appendChild(audio);
+        }
+        const bandHeader = document.createElement("div");
+        bandHeader.style.marginTop = "10px";
+        bandHeader.textContent = "banded recon audio:";
+        wordDetails.appendChild(bandHeader);
+        [4, 6, 8].forEach((bits) => {
+          const row = document.createElement("div");
+          const btn = document.createElement("button");
+          btn.textContent = `Build int${bits}`;
+          const audio = document.createElement("audio");
+          audio.controls = true;
+          btn.addEventListener("click", async () => {
+            btn.disabled = true;
+            btn.textContent = `Building int${bits}...`;
+            try {
+              const url = await buildBandedPreview(word, bits);
+              audio.src = url;
+              audio.load();
+              audio.play();
+            } catch (err) {
+              console.error(err);
+              btn.textContent = `Build int${bits} failed`;
+            } finally {
+              btn.disabled = false;
+              if (btn.textContent.includes("failed")) {
+                return;
+              }
+              btn.textContent = `Build int${bits}`;
+            }
+          });
+          row.appendChild(btn);
+          row.appendChild(audio);
+          wordDetails.appendChild(row);
+        });
+        const bandBtn = document.createElement("button");
+        bandBtn.textContent = "Open band view";
+        bandBtn.addEventListener("click", () => {
+          window.open(`/decomp.html?word=${encodeURIComponent(word)}`, "_blank");
+        });
+        wordDetails.appendChild(bandBtn);
+        wordOverlay.classList.add("active");
       }
 
-      async function autoPopulateWords() {
-        const words = ["hello", "goodbye", "yes", "no"];
-        addWordStatus.textContent = "Adding default words...";
-        for (const word of words) {
-          const res = await fetch("/api/word", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ word })
-          });
-          const data = await res.json();
-          if (data.error && !data.error.includes("already exists")) {
-            addWordStatus.textContent = data.error;
-            return;
-          }
+      function buildRunId() {
+        const selected = Array.from(trainPhrases.selectedOptions).map((o) => o.value);
+        const phrases = selected.length ? selected.join("-") : "all";
+        const epochs = trainEpochs.value;
+        const target = `b${trainBandBits.value}d${trainBandDownsample.value}`;
+        const base = `run_${epochs}_${target}_${phrases}`;
+        if (base.length <= 80) {
+          return base;
         }
-        addWordStatus.textContent = "Added: hello, goodbye, yes, no";
-        await loadManifest();
-        await loadAssets();
+        let hash = 0;
+        for (let i = 0; i < base.length; i++) {
+          hash = (hash * 31 + base.charCodeAt(i)) >>> 0;
+        }
+        const short = base.slice(0, 60).replace(/-+$/g, "");
+        return `${short}_h${hash.toString(36)}`;
+      }
+
+      function updateRunId() {
+        if (!runIdAuto) {
+          return;
+        }
+        trainRunId.value = buildRunId();
       }
 
       runBtn.addEventListener("click", runValidation);
@@ -965,22 +1267,6 @@
         }
       });
 
-      function buildRunId() {
-        const selected = Array.from(trainPhrases.selectedOptions).map((o) => o.value);
-        const phrases = selected.length ? selected.join("-") : "all";
-        const epochs = trainEpochs.value;
-        const hint = disableHints.checked ? "nohints" : `h${trainHintScale.value}`;
-        const mask = `md${maskDerivedProb.value}_mh${maskHintsProb.value}`;
-        return `run_${epochs}_${hint}_${mask}_${phrases}`;
-      }
-
-      function updateRunId() {
-        if (!runIdAuto) {
-          return;
-        }
-        trainRunId.value = buildRunId();
-      }
-
       trainRunId.addEventListener("input", () => {
         runIdAuto = trainRunId.value.trim() === "";
         if (runIdAuto) {
@@ -988,40 +1274,14 @@
         }
       });
       trainEpochs.addEventListener("change", updateRunId);
-      trainHintScale.addEventListener("change", updateRunId);
-      disableHints.addEventListener("change", updateRunId);
+      trainBandDownsample.addEventListener("change", updateRunId);
+      trainBandBits.addEventListener("change", updateRunId);
       trainPhrases.addEventListener("change", updateRunId);
-      maskDerivedProb.addEventListener("change", updateRunId);
-      maskHintsProb.addEventListener("change", updateRunId);
 
-      function setActiveTab(name) {
-        panels.forEach((panel) => {
-          const active = panel.dataset.tab === name;
-          panel.classList.toggle("hidden", !active);
-        });
-        Array.from(tabBar.children).forEach((button) => {
-          button.classList.toggle("active", button.dataset.tab === name);
-        });
-      }
-
-      function buildTabs() {
-        panels.forEach((panel) => {
-          const name = panel.dataset.tab;
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = "tab";
-          button.dataset.tab = name;
-          button.textContent = name;
-          button.addEventListener("click", () => setActiveTab(name));
-          tabBar.appendChild(button);
-        });
-        setActiveTab("Words");
-      }
-
+      buildTabs();
       loadManifest();
       loadAssets();
       loadModels();
-      buildTabs();
     </script>
   </body>
 </html>

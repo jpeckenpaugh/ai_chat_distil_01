@@ -50,6 +50,12 @@ def main():
     train_parser.add_argument("--disable-hints", action="store_true")
     train_parser.add_argument("--mask-derived-prob", default="0.0")
     train_parser.add_argument("--mask-hints-prob", default="0.0")
+    train_parser.add_argument("--channels", default="64")
+    train_parser.add_argument("--word-embed-dim", default="16")
+    train_parser.add_argument("--phoneme-embed-dim", default="16")
+    train_parser.add_argument("--target-mode", default="full")
+    train_parser.add_argument("--band-downsample", default="2")
+    train_parser.add_argument("--band-bits", default="4")
     train_parser.add_argument("--output-dir", default="artifacts/reconstruct")
     train_parser.add_argument("--run-id", default=None)
     train_parser.add_argument("--phrases", nargs="*", default=None)
@@ -79,9 +85,16 @@ def main():
     build_parser.add_argument("--disable-hints", action="store_true")
     build_parser.add_argument("--mask-derived-prob", default="0.0")
     build_parser.add_argument("--mask-hints-prob", default="0.0")
+    build_parser.add_argument("--channels", default="64")
+    build_parser.add_argument("--word-embed-dim", default="16")
+    build_parser.add_argument("--phoneme-embed-dim", default="16")
+    build_parser.add_argument("--target-mode", default="full")
+    build_parser.add_argument("--band-downsample", default="2")
+    build_parser.add_argument("--band-bits", default="4")
     build_parser.add_argument("--output-dir", default="artifacts/reconstruct")
     build_parser.add_argument("--demo-output", default="html/tflite_demo.html")
     build_parser.add_argument("--run-id", default=None)
+    build_parser.add_argument("--phrases", nargs="*", default=None)
     build_parser.add_argument("--parity", action="store_true")
 
     dash_parser = subparsers.add_parser("dashboard", help="Serve dashboard with API.")
@@ -142,11 +155,20 @@ def main():
             args.hint_stride,
             "--hint-scale",
             args.hint_scale,
+            "--channels",
+            args.channels,
+            "--word-embed-dim",
+            args.word_embed_dim,
+            "--phoneme-embed-dim",
+            args.phoneme_embed_dim,
             "--output-dir",
             args.output_dir,
         ] + extra
         if args.disable_hints:
             script_args.append("--disable-hints")
+        script_args += ["--target-mode", args.target_mode]
+        script_args += ["--band-downsample", args.band_downsample]
+        script_args += ["--band-bits", args.band_bits]
         if args.mask_derived_prob != "0.0":
             script_args += ["--mask-derived-prob", args.mask_derived_prob]
         if args.mask_hints_prob != "0.0":
@@ -216,11 +238,20 @@ def main():
             args.hint_stride,
             "--hint-scale",
             args.hint_scale,
+            "--channels",
+            args.channels,
+            "--word-embed-dim",
+            args.word_embed_dim,
+            "--phoneme-embed-dim",
+            args.phoneme_embed_dim,
             "--output-dir",
             args.output_dir,
         ]
         if args.disable_hints:
             train_args.append("--disable-hints")
+        train_args += ["--target-mode", args.target_mode]
+        train_args += ["--band-downsample", args.band_downsample]
+        train_args += ["--band-bits", args.band_bits]
         if args.mask_derived_prob != "0.0":
             train_args += ["--mask-derived-prob", args.mask_derived_prob]
         if args.mask_hints_prob != "0.0":

@@ -10,6 +10,7 @@ import numpy as np
 import tensorflow as tf
 
 from add_word import generate_assets, generate_phonemes
+from train_reconstruct import unpack_int4, unpack_int6
 
 
 def get_litert_interpreter():
@@ -21,6 +22,11 @@ def get_litert_interpreter():
 
 
 def load_manifest(path):
+    with open(path, "r", encoding="ascii") as handle:
+        return json.load(handle)
+
+
+def read_json(path):
     with open(path, "r", encoding="ascii") as handle:
         return json.load(handle)
 
@@ -102,7 +108,13 @@ def fade_out_tail(x, sample_rate, fade_ms):
 
 
 def build_features(
-    meta, manifest, hint_stride, mode="full", word_to_id=None, phoneme_vocab=None
+    meta,
+    manifest,
+    hint_stride,
+    mode="full",
+    word_to_id=None,
+    phoneme_vocab=None,
+    time_dim=3,
 ):
     target_len = int(round(manifest["sample_rate"] * manifest["target_seconds"]))
     if word_to_id is None:
@@ -111,18 +123,28 @@ def build_features(
         phoneme_vocab = build_phoneme_vocab(manifest)
     word_count = len(word_to_id)
 
-    derived = np.load(meta["derived_int16_npy"]).astype(np.float32) / 32767.0
-    hints = {}
-    for name, path in meta["hints_int16_npy"].items():
-        scale = meta["hints_scale"][name]
-        hints[name] = np.load(path).astype(np.float32) * scale
+    base_mode = mode in ("word_phonemes", "word_only", "phonemes_only")
+    if base_mode:
+        base = np.zeros((target_len, 4), dtype=np.float32)
+    else:
+        derived = np.load(meta["derived_int16_npy"]).astype(np.float32) / 32767.0
+        hints = {}
+        for name, path in meta["hints_int16_npy"].items():
+            scale = meta["hints_scale"][name]
+            hints[name] = np.load(path).astype(np.float32) * scale
 
-    derived_ds = downsample_derived(derived, target_len)
-    f1 = upsample_hint(hints["f1"], target_len, hint_stride)
-    f2 = upsample_hint(hints["f2"], target_len, hint_stride)
-    integ = upsample_hint(hints["integral"], target_len, hint_stride)
-    base = np.stack([derived_ds, f1, f2, integ], axis=-1)
+        derived_ds = downsample_derived(derived, target_len)
+        f1 = upsample_hint(hints["f1"], target_len, hint_stride)
+        f2 = upsample_hint(hints["f2"], target_len, hint_stride)
+        integ = upsample_hint(hints["integral"], target_len, hint_stride)
+        base = np.stack([derived_ds, f1, f2, integ], axis=-1)
 
+    if time_dim:
+        t = np.linspace(0.0, 1.0, target_len, dtype=np.float32)
+        phase = 2.0 * np.pi * t
+        time_block = np.stack([t, np.sin(phase), np.cos(phase)], axis=-1)
+    else:
+        time_block = np.zeros((target_len, 0), dtype=np.float32)
     word_vec = np.zeros(word_count, dtype=np.float32)
     word_id = word_to_id.get(meta["phrase"])
     if word_id is not None:
@@ -136,20 +158,31 @@ def build_features(
         base[:, 1:] = 0.0
     elif mode == "no_derived":
         base[:, 0] = 0.0
+    elif mode == "word_phonemes":
+        base[:, :] = 0.0
     elif mode == "word_only":
         base[:, :] = 0.0
         phoneme_block[:, :] = 0.0
+    elif mode == "phonemes_only":
+        base[:, :] = 0.0
+        word_block[:, :] = 0.0
     elif mode == "no_word":
         word_block[:, :] = 0.0
     elif mode == "no_phonemes":
         phoneme_block[:, :] = 0.0
 
-    features = np.concatenate([base, word_block, phoneme_block], axis=-1)
+    features = np.concatenate([base, time_block, word_block, phoneme_block], axis=-1)
     return features.astype(np.float32)
 
 
 def build_features_text(
-    phrase, manifest, hint_stride, phonemes=None, mode="full", vocab_dir=None
+    phrase,
+    manifest,
+    hint_stride,
+    phonemes=None,
+    mode="full",
+    vocab_dir=None,
+    time_dim=3,
 ):
     target_len = int(round(manifest["sample_rate"] * manifest["target_seconds"]))
     if vocab_dir:
@@ -176,6 +209,12 @@ def build_features_text(
             phonemes.extend(generate_phonemes(token))
 
     base = np.zeros((target_len, 4), dtype=np.float32)
+    if time_dim:
+        t = np.linspace(0.0, 1.0, target_len, dtype=np.float32)
+        phase = 2.0 * np.pi * t
+        time_block = np.stack([t, np.sin(phase), np.cos(phase)], axis=-1)
+    else:
+        time_block = np.zeros((target_len, 0), dtype=np.float32)
     word_vec = np.zeros(word_count, dtype=np.float32)
     tokens = phrase.split()
     if tokens:
@@ -194,15 +233,20 @@ def build_features_text(
 
     if mode == "no_hints" or mode == "no_derived":
         base[:, :] = 0.0
+    elif mode == "word_phonemes":
+        base[:, :] = 0.0
     elif mode == "word_only":
         base[:, :] = 0.0
         phoneme_block[:, :] = 0.0
+    elif mode == "phonemes_only":
+        base[:, :] = 0.0
+        word_block[:, :] = 0.0
     elif mode == "no_word":
         word_block[:, :] = 0.0
     elif mode == "no_phonemes":
         phoneme_block[:, :] = 0.0
 
-    features = np.concatenate([base, word_block, phoneme_block], axis=-1)
+    features = np.concatenate([base, time_block, word_block, phoneme_block], axis=-1)
     return features.astype(np.float32)
 
 def load_target_wave(meta):
@@ -233,18 +277,89 @@ def run_validation(
     post_fade_ms=20.0,
     post_rms_normalize=True,
 ):
+    def load_run_meta(path):
+        base = os.path.dirname(path)
+        run_path = os.path.join(base, "run.json")
+        if os.path.exists(run_path):
+            return read_json(run_path)
+        return {}
+
+    def upsample_bands(bands, target_len, downsample):
+        if bands.ndim != 2 or bands.shape[1] != 2:
+            return bands
+        up = np.repeat(bands, downsample, axis=0)
+        if up.shape[0] < target_len:
+            pad = target_len - up.shape[0]
+            up = np.pad(up, ((0, pad), (0, 0)), mode="constant")
+        if up.shape[0] > target_len:
+            up = up[:target_len]
+        return up.sum(axis=1)
+    def load_base_bands(run_meta, phrase):
+        base_path = run_meta.get("base_bands_path")
+        if not base_path or not os.path.exists(base_path):
+            return None
+        meta_path = os.path.join(os.path.dirname(base_path), "base_bands_meta.json")
+        if not os.path.exists(meta_path):
+            return None
+        with open(meta_path, "r", encoding="ascii") as handle:
+            meta = json.load(handle)
+        scales = meta.get("scales", {})
+        band_len = int(meta.get("length", 0))
+        if band_len <= 0:
+            return None
+        raw = np.load(base_path)
+        bits = int(meta.get("bits", 8))
+        word_to_id, _ = load_vocab(os.path.dirname(model_path), manifest)
+        idx = word_to_id.get(phrase)
+        if idx is None:
+            return None
+        entry = scales.get(phrase)
+        if not entry:
+            return None
+        if bits == 4:
+            q1 = unpack_int4(raw[idx, :, 0].astype(np.uint8), band_len)
+            q2 = unpack_int4(raw[idx, :, 1].astype(np.uint8), band_len)
+        elif bits == 6:
+            q1 = unpack_int6(raw[idx, :, 0].astype(np.uint8), band_len)
+            q2 = unpack_int6(raw[idx, :, 1].astype(np.uint8), band_len)
+        else:
+            q1 = raw[idx, :, 0].astype(np.int8).astype(np.int16)
+            q2 = raw[idx, :, 1].astype(np.int8).astype(np.int16)
+        base = np.zeros((band_len, 2), dtype=np.float32)
+        base[:, 0] = q1.astype(np.float32) * float(entry["scale_band1"])
+        base[:, 1] = q2.astype(np.float32) * float(entry["scale_band2"])
+        return base
     manifest = load_manifest(manifest_path)
     if phrase not in manifest["phrases"]:
         raise ValueError(f"unknown phrase: {phrase}")
 
     meta = dict(manifest["phrases"][phrase])
     meta["phrase"] = phrase
-
-    features = build_features(meta, manifest, hint_stride, mode=mode)
+    run_dir = os.path.dirname(model_path)
+    word_to_id, phoneme_vocab = load_vocab(run_dir, manifest)
+    run_meta = load_run_meta(model_path)
+    time_dim = int(run_meta.get("time_dim", 0))
+    base_bands = load_base_bands(run_meta, phrase)
+    features = build_features(
+        meta,
+        manifest,
+        hint_stride,
+        mode=mode,
+        word_to_id=word_to_id,
+        phoneme_vocab=phoneme_vocab,
+        time_dim=time_dim,
+    )
     target = load_target_wave(meta)
 
     keras_model = tf.keras.models.load_model(model_path, safe_mode=False)
     pred = keras_model.predict({"features": features[None, ...]}, verbose=0)[0]
+    if pred.ndim == 2:
+        if base_bands is not None and pred.shape == base_bands.shape:
+            pred = pred + base_bands
+        downsample = int(run_meta.get("band_downsample", 2))
+        pred = upsample_bands(pred, target.shape[0], downsample)
+    if pred.ndim == 2 and pred.shape[1] == 2:
+        pred = pred.sum(axis=1)
     pred = fade_out_tail(pred, manifest["sample_rate"], post_fade_ms)
     if post_rms_normalize:
         target_rms = meta.get("rms_target")
@@ -282,6 +397,13 @@ def run_validation(
         interpreter.invoke()
         output_details = interpreter.get_output_details()
         tflite_pred = interpreter.get_tensor(output_details[0]["index"])[0]
+        if tflite_pred.ndim == 2:
+            if base_bands is not None and tflite_pred.shape == base_bands.shape:
+                tflite_pred = tflite_pred + base_bands
+            downsample = int(run_meta.get("band_downsample", 2))
+            tflite_pred = upsample_bands(tflite_pred, target.shape[0], downsample)
+        if tflite_pred.ndim == 2 and tflite_pred.shape[1] == 2:
+            tflite_pred = tflite_pred.sum(axis=1)
         tflite_pred = fade_out_tail(
             tflite_pred, manifest["sample_rate"], post_fade_ms
         )
@@ -297,11 +419,39 @@ def run_validation(
         write_pcm16_mono(tflite_path_out, manifest["sample_rate"], tflite_pcm)
         tflite_stats = similarity_stats(tflite_pred, target)
 
-    hinted_bytes = None
-    try:
-        hinted_bytes = os.path.getsize(meta["derived_int16_npy"])
-    except OSError:
-        hinted_bytes = None
+    input_bytes = None
+    base_bytes = None
+    base_path = run_meta.get("base_bands_path")
+    if base_path and os.path.exists(base_path):
+        meta_path = os.path.join(os.path.dirname(base_path), "base_bands_meta.json")
+        if os.path.exists(meta_path):
+            with open(meta_path, "r", encoding="ascii") as handle:
+                meta = json.load(handle)
+            band_len = int(meta.get("length", 0))
+            bits = int(meta.get("bits", 8))
+            if band_len > 0:
+                if bits == 4:
+                    bytes_per_band = (band_len + 1) // 2
+                elif bits == 6:
+                    bytes_per_band = (band_len * 6 + 7) // 8
+                else:
+                    bytes_per_band = band_len
+                base_bytes = bytes_per_band * 2
+        if base_bytes is None:
+            try:
+                base_bytes = os.path.getsize(base_path)
+            except OSError:
+                base_bytes = None
+    if mode not in BASE_FREE_MODES:
+        try:
+            input_bytes = os.path.getsize(meta["derived_int16_npy"])
+        except OSError:
+            input_bytes = None
+    if input_bytes is None:
+        input_bytes = 0
+    if base_bytes is None:
+        base_bytes = 0
+    input_bytes += base_bytes
     generated_bytes = None
     try:
         generated_bytes = os.path.getsize(pred_path)
@@ -315,9 +465,9 @@ def run_validation(
         "keras_stats": stats,
         "tflite_path": tflite_path_out,
         "tflite_stats": tflite_stats,
-        "hinted_bytes": hinted_bytes,
+        "input_bytes": input_bytes,
         "generated_bytes": generated_bytes,
-        "effective_hints_used": mode not in ("no_hints", "word_only"),
+        "effective_hints_used": mode not in ("no_hints",) + BASE_FREE_MODES,
     }
 
 
@@ -336,6 +486,59 @@ def run_postulate(
     post_rms_normalize=True,
     generate_only=False,
 ):
+    def load_run_meta(path):
+        base = os.path.dirname(path)
+        run_path = os.path.join(base, "run.json")
+        if os.path.exists(run_path):
+            return read_json(run_path)
+        return {}
+
+    def upsample_bands(bands, target_len, downsample):
+        if bands.ndim != 2 or bands.shape[1] != 2:
+            return bands
+        up = np.repeat(bands, downsample, axis=0)
+        if up.shape[0] < target_len:
+            pad = target_len - up.shape[0]
+            up = np.pad(up, ((0, pad), (0, 0)), mode="constant")
+        if up.shape[0] > target_len:
+            up = up[:target_len]
+        return up.sum(axis=1)
+    def load_base_bands(run_meta, phrase):
+        base_path = run_meta.get("base_bands_path")
+        if not base_path or not os.path.exists(base_path):
+            return None
+        meta_path = os.path.join(os.path.dirname(base_path), "base_bands_meta.json")
+        if not os.path.exists(meta_path):
+            return None
+        with open(meta_path, "r", encoding="ascii") as handle:
+            meta = json.load(handle)
+        scales = meta.get("scales", {})
+        band_len = int(meta.get("length", 0))
+        if band_len <= 0:
+            return None
+        raw = np.load(base_path)
+        bits = int(meta.get("bits", 8))
+        word_to_id, _ = load_vocab(os.path.dirname(model_path), manifest)
+        idx = word_to_id.get(phrase)
+        if idx is None:
+            return None
+        entry = scales.get(phrase)
+        if not entry:
+            return None
+        if bits == 4:
+            q1 = unpack_int4(raw[idx, :, 0].astype(np.uint8), band_len)
+            q2 = unpack_int4(raw[idx, :, 1].astype(np.uint8), band_len)
+        elif bits == 6:
+            q1 = unpack_int6(raw[idx, :, 0].astype(np.uint8), band_len)
+            q2 = unpack_int6(raw[idx, :, 1].astype(np.uint8), band_len)
+        else:
+            q1 = raw[idx, :, 0].astype(np.int8).astype(np.int16)
+            q2 = raw[idx, :, 1].astype(np.int8).astype(np.int16)
+        base = np.zeros((band_len, 2), dtype=np.float32)
+        base[:, 0] = q1.astype(np.float32) * float(entry["scale_band1"])
+        base[:, 1] = q2.astype(np.float32) * float(entry["scale_band2"])
+        return base
+
     manifest = load_manifest(manifest_path)
     run_id = f"{phrase}_{int(time())}"
     run_dir = os.path.join(output_dir, run_id)
@@ -380,6 +583,9 @@ def run_postulate(
             word_known = phrase in word_to_id
 
     tokens = phrase.split()
+    run_meta = load_run_meta(model_path)
+    time_dim = int(run_meta.get("time_dim", 0))
+    base_bands = load_base_bands(run_meta, phrase)
     if source == "text":
         resolved_phonemes = phonemes
         if resolved_phonemes is None:
@@ -394,6 +600,7 @@ def run_postulate(
             phonemes=resolved_phonemes,
             mode=mode,
             vocab_dir=vocab_dir,
+            time_dim=time_dim,
         )
         target = None
         post_rms_normalize = False
@@ -405,6 +612,7 @@ def run_postulate(
             mode=mode,
             word_to_id=word_to_id,
             phoneme_vocab=phoneme_vocab,
+            time_dim=time_dim,
         )
         target = load_target_wave(meta)
         if phonemes is None:
@@ -412,6 +620,14 @@ def run_postulate(
 
     keras_model = tf.keras.models.load_model(model_path, safe_mode=False)
     pred = keras_model.predict({"features": features[None, ...]}, verbose=0)[0]
+    if pred.ndim == 2:
+        if base_bands is not None and pred.shape == base_bands.shape:
+            pred = pred + base_bands
+        downsample = int(run_meta.get("band_downsample", 2))
+        target_len = int(round(manifest["sample_rate"] * manifest["target_seconds"]))
+        pred = upsample_bands(pred, target_len, downsample)
+    if pred.ndim == 2 and pred.shape[1] == 2:
+        pred = pred.sum(axis=1)
     pred = fade_out_tail(pred, manifest["sample_rate"], post_fade_ms)
     if post_rms_normalize:
         target_rms = meta.get("rms_target")
@@ -448,6 +664,14 @@ def run_postulate(
         interpreter.invoke()
         output_details = interpreter.get_output_details()
         tflite_pred = interpreter.get_tensor(output_details[0]["index"])[0]
+        if tflite_pred.ndim == 2:
+            if base_bands is not None and tflite_pred.shape == base_bands.shape:
+                tflite_pred = tflite_pred + base_bands
+            downsample = int(run_meta.get("band_downsample", 2))
+            target_len = int(round(manifest["sample_rate"] * manifest["target_seconds"]))
+            tflite_pred = upsample_bands(tflite_pred, target_len, downsample)
+        if tflite_pred.ndim == 2 and tflite_pred.shape[1] == 2:
+            tflite_pred = tflite_pred.sum(axis=1)
         tflite_pred = fade_out_tail(
             tflite_pred, manifest["sample_rate"], post_fade_ms
         )
@@ -464,12 +688,39 @@ def run_postulate(
         write_pcm16_mono(tflite_path_out, manifest["sample_rate"], tflite_pcm)
         tflite_stats = similarity_stats(tflite_pred, target) if target is not None else None
 
-    hinted_bytes = None
-    if source != "text":
+    input_bytes = None
+    base_bytes = None
+    base_path = run_meta.get("base_bands_path")
+    if base_path and os.path.exists(base_path):
+        meta_path = os.path.join(os.path.dirname(base_path), "base_bands_meta.json")
+        if os.path.exists(meta_path):
+            with open(meta_path, "r", encoding="ascii") as handle:
+                meta = json.load(handle)
+            band_len = int(meta.get("length", 0))
+            bits = int(meta.get("bits", 8))
+            if band_len > 0:
+                if bits == 4:
+                    bytes_per_band = (band_len + 1) // 2
+                elif bits == 6:
+                    bytes_per_band = (band_len * 6 + 7) // 8
+                else:
+                    bytes_per_band = band_len
+                base_bytes = bytes_per_band * 2
+        if base_bytes is None:
+            try:
+                base_bytes = os.path.getsize(base_path)
+            except OSError:
+                base_bytes = None
+    if source != "text" and mode not in BASE_FREE_MODES:
         try:
-            hinted_bytes = os.path.getsize(meta["derived_int16_npy"])
+            input_bytes = os.path.getsize(meta["derived_int16_npy"])
         except OSError:
-            hinted_bytes = None
+            input_bytes = None
+    if input_bytes is None:
+        input_bytes = 0
+    if base_bytes is None:
+        base_bytes = 0
+    input_bytes += base_bytes
     generated_bytes = None
     try:
         generated_bytes = os.path.getsize(pred_path)
@@ -489,9 +740,9 @@ def run_postulate(
         "keras_stats": stats,
         "tflite_path": tflite_path_out,
         "tflite_stats": tflite_stats,
-        "hinted_bytes": hinted_bytes,
+        "input_bytes": input_bytes,
         "generated_bytes": generated_bytes,
-        "effective_hints_used": mode not in ("no_hints", "word_only"),
+        "effective_hints_used": mode not in ("no_hints",) + BASE_FREE_MODES,
         "pred_peak": pred_peak,
         "pred_rms": pred_rms,
     }
@@ -551,3 +802,20 @@ def main():
 
 if __name__ == "__main__":
     main()
+BASE_FREE_MODES = ("word_phonemes", "word_only", "phonemes_only")
+
+
+def load_vocab(run_dir, manifest):
+    word_to_id = {word: i for i, word in enumerate(manifest["phrases"].keys())}
+    phoneme_vocab = build_phoneme_vocab(manifest)
+    if not run_dir:
+        return word_to_id, phoneme_vocab
+    word_path = os.path.join(run_dir, "word_to_id.json")
+    phoneme_path = os.path.join(run_dir, "phoneme_vocab.json")
+    if os.path.exists(word_path):
+        with open(word_path, "r", encoding="ascii") as handle:
+            word_to_id = json.load(handle)
+    if os.path.exists(phoneme_path):
+        with open(phoneme_path, "r", encoding="ascii") as handle:
+            phoneme_vocab = json.load(handle)
+    return word_to_id, phoneme_vocab

@@ -116,6 +116,103 @@ def quantize_int16(arr):
     return quant, scale
 
 
+def bandpass_fft(x, sample_rate, low_hz, high_hz):
+    spectrum = np.fft.rfft(x)
+    freqs = np.fft.rfftfreq(x.shape[0], d=1.0 / sample_rate)
+    mask = (freqs >= low_hz) & (freqs < high_hz)
+    spectrum[~mask] = 0
+    return np.fft.irfft(spectrum, n=x.shape[0]).astype(np.float32)
+
+
+def downsample_mean(x, factor):
+    if factor <= 1:
+        return x
+    length = (x.shape[0] // factor) * factor
+    trimmed = x[:length]
+    return trimmed.reshape(-1, factor).mean(axis=1)
+
+
+def quantize_signed(x, bits):
+    max_abs = float(np.max(np.abs(x)))
+    levels = (2 ** (bits - 1)) - 1
+    scale = max_abs / levels if max_abs > 0 else 1.0
+    quant = np.clip(np.round(x / scale), -levels - 1, levels).astype(np.int16)
+    return quant, scale
+
+
+def pack_int4(values):
+    vals = (values.astype(np.int16) + 8).astype(np.uint8)
+    out_len = (vals.shape[0] + 1) // 2
+    packed = np.zeros(out_len, dtype=np.uint8)
+    for i in range(0, vals.shape[0], 2):
+        lo = vals[i] & 0x0F
+        hi = (vals[i + 1] & 0x0F) if i + 1 < vals.shape[0] else 0
+        packed[i // 2] = lo | (hi << 4)
+    return packed
+
+
+def pack_int6(values):
+    vals = (values.astype(np.int16) + 32).astype(np.uint8)
+    out_len = (vals.shape[0] * 6 + 7) // 8
+    packed = np.zeros(out_len, dtype=np.uint8)
+    bit_pos = 0
+    for v in vals:
+        byte_idx = bit_pos // 8
+        shift = bit_pos % 8
+        packed[byte_idx] |= (v << shift) & 0xFF
+        if shift > 2:
+            packed[byte_idx + 1] |= v >> (8 - shift)
+        bit_pos += 6
+    return packed
+
+
+def write_band_assets(x_float, sample_rate, derived_dir, word, downsample=2):
+    band1 = bandpass_fft(x_float, sample_rate, 0, 240)
+    band2 = bandpass_fft(x_float, sample_rate, 240, 3000)
+    band1 = downsample_mean(band1, downsample)
+    band2 = downsample_mean(band2, downsample)
+    meta = {"downsample": int(downsample), "length": int(band1.shape[0]), "bands": {}}
+
+    for bits in (4, 6, 8):
+        q1, s1 = quantize_signed(band1, bits)
+        q2, s2 = quantize_signed(band2, bits)
+        if bits == 4:
+            np.save(
+                os.path.join(derived_dir, f"{word}_band1_int4.npy"),
+                pack_int4(q1),
+            )
+            np.save(
+                os.path.join(derived_dir, f"{word}_band2_int4.npy"),
+                pack_int4(q2),
+            )
+        elif bits == 6:
+            np.save(
+                os.path.join(derived_dir, f"{word}_band1_int6.npy"),
+                pack_int6(q1),
+            )
+            np.save(
+                os.path.join(derived_dir, f"{word}_band2_int6.npy"),
+                pack_int6(q2),
+            )
+        else:
+            np.save(
+                os.path.join(derived_dir, f"{word}_band1_int8.npy"),
+                q1.astype(np.int8),
+            )
+            np.save(
+                os.path.join(derived_dir, f"{word}_band2_int8.npy"),
+                q2.astype(np.int8),
+            )
+        meta["bands"][f"int{bits}"] = {
+            "scale_band1": float(s1),
+            "scale_band2": float(s2),
+        }
+
+    meta_path = os.path.join(derived_dir, f"{word}_bands_meta.json")
+    with open(meta_path, "w", encoding="ascii") as handle:
+        json.dump(meta, handle, indent=2, sort_keys=True)
+
+
 def synthesize_phrase(phrase, voice, rate, raw_dir):
     aiff_path = os.path.join(raw_dir, f"{phrase}.aiff")
     wav_path = os.path.join(raw_dir, f"{phrase}.wav")
@@ -194,6 +291,8 @@ def generate_assets(word, manifest, phonemes=None, output_dir="data", source="tt
     derived_int16 = derive_2x_int16(x_float)
     derived_path = os.path.join(derived_dir, f"{word}_int16.npy")
     np.save(derived_path, derived_int16)
+    write_band_assets(x_float, sample_rate, derived_dir, word, downsample=2)
+    write_band_assets(x_float, sample_rate, derived_dir, word, downsample=2)
 
     hints = compute_hints(x_float, hint_stride)
     hint_paths = {}
