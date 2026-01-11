@@ -87,6 +87,18 @@
         color: #fff;
         cursor: pointer;
       }
+      .icon-btn {
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        font-size: 1rem;
+        padding: 0 4px;
+        line-height: 1;
+      }
+      .icon-btn:focus {
+        outline: 2px solid #3e5c76;
+        border-radius: 6px;
+      }
       .status {
         color: var(--muted);
         min-height: 1.4em;
@@ -172,6 +184,7 @@
             <option value="64">64</option>
           </select>
           <button id="autoPopulateBtn">Auto populate</button>
+          <button id="populatePhonemesBtn">Populate phonemes</button>
         </div>
         <div class="status" id="addWordStatus"></div>
         <div class="row" style="margin-top: 16px;">
@@ -193,7 +206,7 @@
           <label for="trainEpochs">Epochs</label>
           <select id="trainEpochs">
             <option value="50">50</option>
-            <option value="100">100</option>
+            <option value="100" selected>100</option>
             <option value="500">500</option>
             <option value="1000">1000</option>
           </select>
@@ -202,14 +215,26 @@
           <label for="trainBandDownsample">Band downsample</label>
           <select id="trainBandDownsample">
             <option value="1">1x</option>
-            <option value="2" selected>2x</option>
-            <option value="4">4x</option>
+            <option value="2">2x</option>
+            <option value="4" selected>4x</option>
+            <option value="8">8x</option>
+          </select>
+          <label for="trainBandRanges">Band ranges</label>
+          <select id="trainBandRanges">
+            <option value="default">0-240 / 240-3000</option>
+            <option value="wide" selected>0-360 / 360-3600</option>
+          </select>
+          <label for="trainBaseBandMode">Base band</label>
+          <select id="trainBaseBandMode">
+            <option value="avg" selected>avg (single)</option>
+            <option value="pair">pair (two)</option>
           </select>
           <label for="trainBandBits">Band bits</label>
           <select id="trainBandBits">
             <option value="8">int8</option>
             <option value="6">int6</option>
-            <option value="4" selected>int4</option>
+            <option value="4">int4</option>
+            <option value="16" selected>int16</option>
           </select>
         </div>
         <div class="row">
@@ -249,9 +274,16 @@
         </div>
         <div class="row">
           <label for="validateCleanup">Post cleanup</label>
-          <input id="validateCleanup" type="checkbox" checked />
+          <input id="validateCleanup" type="checkbox" />
           <label for="validateRms">RMS normalize</label>
-          <input id="validateRms" type="checkbox" checked />
+          <input id="validateRms" type="checkbox" />
+          <label for="validateHighpass">High-pass 90 Hz</label>
+          <input id="validateHighpass" type="checkbox" />
+        </div>
+        <div class="row">
+          <label for="validateRefiner">Refiner</label>
+          <select id="validateRefiner"></select>
+          <button id="refineApplyBtn">Apply refiner</button>
         </div>
         <div class="row">
           <button id="runBtn">Run validation</button>
@@ -259,6 +291,29 @@
         <div class="status" id="validateStatus">Idle.</div>
         <div id="metrics"></div>
         <div id="audioOutputs"></div>
+        <div id="refinedOutputs"></div>
+      </section>
+
+      <section class="panel" data-tab="Refine">
+        <h2>Refine</h2>
+        <div class="row">
+          <label for="refineModel">Base model</label>
+          <select id="refineModel"></select>
+          <label for="refineEpochs">Epochs</label>
+          <input id="refineEpochs" type="number" min="1" value="100" />
+          <label for="refineBatch">Batch</label>
+          <input id="refineBatch" type="number" min="1" value="2" />
+        </div>
+        <div class="row">
+          <label for="refineRunId">Run ID</label>
+          <input id="refineRunId" placeholder="auto" />
+          <button id="refineBtn">Start refine training</button>
+        </div>
+        <div class="status" id="refineStatus">Idle.</div>
+        <div class="status" id="refineLog"></div>
+        <div class="status">
+          Placeholder plumbing for the post-processing refiner model (banded → float32).
+        </div>
       </section>
 
       <section class="panel" data-tab="Postulate">
@@ -356,15 +411,20 @@
       const modeSelect = document.getElementById("modeSelect");
       const validateCleanup = document.getElementById("validateCleanup");
       const validateRms = document.getElementById("validateRms");
+      const validateHighpass = document.getElementById("validateHighpass");
+      const validateRefiner = document.getElementById("validateRefiner");
+      const refineApplyBtn = document.getElementById("refineApplyBtn");
       const runBtn = document.getElementById("runBtn");
       const validateStatus = document.getElementById("validateStatus");
       const metrics = document.getElementById("metrics");
       const audioOutputs = document.getElementById("audioOutputs");
+      const refinedOutputs = document.getElementById("refinedOutputs");
       const newWord = document.getElementById("newWord");
       const newPhonemes = document.getElementById("newPhonemes");
       const addWordBtn = document.getElementById("addWordBtn");
       const autoPopulateBtn = document.getElementById("autoPopulateBtn");
       const autoPopulateCount = document.getElementById("autoPopulateCount");
+      const populatePhonemesBtn = document.getElementById("populatePhonemesBtn");
       const addWordStatus = document.getElementById("addWordStatus");
       const micWord = document.getElementById("micWord");
       const micRecordBtn = document.getElementById("micRecordBtn");
@@ -373,6 +433,8 @@
       const trainEpochs = document.getElementById("trainEpochs");
       const trainRunId = document.getElementById("trainRunId");
       const trainBandDownsample = document.getElementById("trainBandDownsample");
+      const trainBandRanges = document.getElementById("trainBandRanges");
+      const trainBaseBandMode = document.getElementById("trainBaseBandMode");
       const trainBandBits = document.getElementById("trainBandBits");
       const trainBtn = document.getElementById("trainBtn");
       const trainStatus = document.getElementById("trainStatus");
@@ -402,6 +464,13 @@
       const postulateStatus = document.getElementById("postulateStatus");
       const postulateMetrics = document.getElementById("postulateMetrics");
       const postulateAudio = document.getElementById("postulateAudio");
+      const refineModel = document.getElementById("refineModel");
+      const refineEpochs = document.getElementById("refineEpochs");
+      const refineBatch = document.getElementById("refineBatch");
+      const refineRunId = document.getElementById("refineRunId");
+      const refineBtn = document.getElementById("refineBtn");
+      const refineStatus = document.getElementById("refineStatus");
+      const refineLog = document.getElementById("refineLog");
 
       let manifestCache = null;
       let assetsCache = null;
@@ -409,6 +478,7 @@
       let activeJobId = null;
       let runIdAuto = true;
       let micStream = null;
+      let lastValidationResult = null;
       const recordDurationMs = 1200;
 
       function setActiveTab(name) {
@@ -440,7 +510,6 @@
         const data = await res.json();
         manifestCache = data;
         assetsStatus.textContent = `Phrases: ${Object.keys(data.phrases).length}`;
-        assetsList.textContent = Object.keys(data.phrases).join(", ");
         phraseSelect.innerHTML = "";
         trainPhrases.innerHTML = "";
         micWord.innerHTML = "";
@@ -466,14 +535,34 @@
         const data = await res.json();
         assetsCache = data;
         assetsList.innerHTML = "";
+        const playAudioOnce = (path) => {
+          if (!path) {
+            return;
+          }
+          const audio = new Audio(`/api/file?path=${encodeURIComponent(path)}`);
+          audio.play().catch((err) => console.error("audio play failed", err));
+        };
         Object.entries(data).forEach(([phrase, info]) => {
           const div = document.createElement("div");
           const kb = (info.total_bytes / 1024).toFixed(1);
           const isBand = Number.isFinite(info.total_bytes_bands);
           const suffix = isBand ? " (banded)" : " (full)";
-          div.textContent = `${phrase}: ${kb} KB${suffix}`;
+          const label = document.createElement("span");
+          label.textContent = `${phrase}: ${kb} KB${suffix}`;
           div.style.cursor = "pointer";
           div.addEventListener("click", () => showWordDetails(phrase));
+          const playBtn = document.createElement("button");
+          playBtn.type = "button";
+          playBtn.className = "icon-btn";
+          playBtn.textContent = "🔊";
+          playBtn.title = "Play audio";
+          playBtn.addEventListener("click", (event) => {
+            event.stopPropagation();
+            const meta = manifestCache?.phrases?.[phrase];
+            playAudioOnce(meta?.target_wav);
+          });
+          div.appendChild(label);
+          div.appendChild(playBtn);
           assetsList.appendChild(div);
         });
       }
@@ -602,8 +691,41 @@
         autoPopulateProgress.textContent = `Done: ${words.length}/${words.length}`;
         addWordStatus.textContent = `Added: ${words.join(", ")}`;
         autoPopulateBtn.disabled = false;
+        setTimeout(() => {
+          autoPopulateOverlay.classList.remove("active");
+        }, 400);
         await loadManifest();
         await loadAssets();
+      }
+
+      async function populatePhonemes() {
+        const started = Date.now();
+        const progressTimer = setInterval(() => {
+          const secs = Math.floor((Date.now() - started) / 1000);
+          addWordStatus.textContent = `Populating phonemes... (${secs}s)`;
+        }, 500);
+        addWordStatus.textContent = "Populating phonemes... (0s)";
+        populatePhonemesBtn.disabled = true;
+        try {
+          const res = await fetch("/api/populate-phonemes", { method: "POST" });
+          const data = await res.json();
+          if (data.error) {
+            addWordStatus.textContent = data.error;
+          } else {
+            const updated = data.updated ? data.updated.length : 0;
+            const skipped = data.skipped ? data.skipped.length : 0;
+            const added = data.added ? data.added.length : 0;
+            const total = data.total || added + updated + skipped;
+            const done = added + updated + skipped;
+            addWordStatus.textContent = `Populated ${done}/${total}. Added ${added}, updated ${updated}, skipped ${skipped}.`;
+          }
+          await loadAssets();
+        } catch (err) {
+          addWordStatus.textContent = `Failed: ${err.message}`;
+        } finally {
+          clearInterval(progressTimer);
+          populatePhonemesBtn.disabled = false;
+        }
       }
 
       async function startMicRecord() {
@@ -675,6 +797,7 @@
         modelsList.innerHTML = "";
         modelSelect.innerHTML = "";
         postulateModel.innerHTML = "";
+        refineModel.innerHTML = "";
         data.forEach((model) => {
           const li = document.createElement("li");
           const kerasKb = model.sizes?.keras ? (model.sizes.keras / 1024).toFixed(1) : "n/a";
@@ -694,6 +817,22 @@
           postOption.value = model.id;
           postOption.textContent = model.id;
           postulateModel.appendChild(postOption);
+          const refineOption = document.createElement("option");
+          refineOption.value = model.id;
+          refineOption.textContent = model.id;
+          refineModel.appendChild(refineOption);
+        });
+      }
+
+      async function loadRefiners() {
+        const res = await fetch("/api/refine-models");
+        const data = await res.json();
+        validateRefiner.innerHTML = "";
+        data.forEach((model) => {
+          const option = document.createElement("option");
+          option.value = model.id;
+          option.textContent = model.id;
+          validateRefiner.appendChild(option);
         });
       }
 
@@ -701,13 +840,15 @@
         validateStatus.textContent = "Running...";
         metrics.textContent = "";
         audioOutputs.textContent = "";
+        refinedOutputs.textContent = "";
         const phrase = phraseSelect.value;
         const modelId = modelSelect.value;
         const mode = modeSelect.value;
         const postFadeMs = validateCleanup.checked ? 20.0 : 0.0;
         const postRms = validateRms.checked ? 1 : 0;
+        const postHpHz = validateHighpass.checked ? 90 : 0;
         const res = await fetch(
-          `/api/validate?phrase=${phrase}&model_id=${modelId}&mode=${mode}&post_fade_ms=${postFadeMs}&post_rms=${postRms}`
+          `/api/validate?phrase=${phrase}&model_id=${modelId}&mode=${mode}&post_fade_ms=${postFadeMs}&post_rms=${postRms}&post_hp_hz=${postHpHz}`
         );
         const data = await res.json();
         if (data.error) {
@@ -728,6 +869,7 @@
             <div class="metric">tflite corr: ${data.tflite_stats.corr.toFixed(6)}</div>
           `;
         }
+        lastValidationResult = data;
         if (Number.isFinite(data.input_bytes)) {
           metrics.innerHTML += `
             <div class="metric">input bytes: ${data.input_bytes}</div>
@@ -763,6 +905,52 @@
           tfliteAudio.src = `/api/file?path=${encodeURIComponent(data.tflite_path)}`;
           audioOutputs.appendChild(document.createTextNode("TFLite"));
           audioOutputs.appendChild(tfliteAudio);
+        }
+      }
+
+      async function applyRefiner() {
+        if (!lastValidationResult) {
+          validateStatus.textContent = "Run validation first.";
+          return;
+        }
+        const refinerId = validateRefiner.value;
+        if (!refinerId) {
+          validateStatus.textContent = "Select a refiner.";
+          return;
+        }
+        refinedOutputs.textContent = "Refining...";
+        const payload = {
+          refiner_id: refinerId,
+          phrase: lastValidationResult.phrase,
+          inputs: {
+            keras: lastValidationResult.keras_path,
+            tflite: lastValidationResult.tflite_path
+          }
+        };
+        const res = await fetch("/api/refine-apply", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.error) {
+          refinedOutputs.textContent = data.error;
+          return;
+        }
+        refinedOutputs.textContent = "";
+        if (data.keras_path) {
+          const audio = document.createElement("audio");
+          audio.controls = true;
+          audio.src = `/api/file?path=${encodeURIComponent(data.keras_path)}`;
+          refinedOutputs.appendChild(document.createTextNode("Refined Keras"));
+          refinedOutputs.appendChild(audio);
+        }
+        if (data.tflite_path) {
+          const audio = document.createElement("audio");
+          audio.controls = true;
+          audio.src = `/api/file?path=${encodeURIComponent(data.tflite_path)}`;
+          refinedOutputs.appendChild(document.createTextNode("Refined TFLite"));
+          refinedOutputs.appendChild(audio);
         }
       }
 
@@ -892,6 +1080,8 @@
           target_mode: "bands12",
           band_downsample: Number(trainBandDownsample.value),
           band_bits: Number(trainBandBits.value),
+          band_ranges: trainBandRanges.value,
+          base_band_mode: trainBaseBandMode.value,
           channels: 64,
           word_embed_dim: 16,
           phoneme_embed_dim: 16,
@@ -909,6 +1099,30 @@
         }
         trainStatus.textContent = `Running: ${data.id}`;
         trainLog.textContent = `Log: ${data.log_path}`;
+        openTrainOverlay(data.id);
+      }
+
+      async function startRefineTraining() {
+        refineStatus.textContent = "Starting...";
+        refineLog.textContent = "";
+        const payload = {
+          base_model: refineModel.value,
+          epochs: Number(refineEpochs.value || 100),
+          batch_size: Number(refineBatch.value || 2),
+          run_id: refineRunId.value || null
+        };
+        const res = await fetch("/api/refine-train", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.error) {
+          refineStatus.textContent = data.error;
+          return;
+        }
+        refineStatus.textContent = `Running: ${data.id}`;
+        refineLog.textContent = `Log: ${data.log_path}`;
         openTrainOverlay(data.id);
       }
 
@@ -943,14 +1157,25 @@
         }
         if (data.run_meta) {
           const meta = data.run_meta;
-          trainMeta.innerHTML = `
-            <div>epochs: ${meta.epochs ?? "n/a"}</div>
-            <div>train_seconds: ${meta.train_seconds ? meta.train_seconds.toFixed(1) : "n/a"}</div>
-            <div>target_mode: ${meta.target_mode ?? "n/a"}</div>
-            <div>band_downsample: ${meta.band_downsample ?? "n/a"}</div>
-            <div>band_bits: ${meta.band_bits ?? "n/a"}</div>
-            <div>phrases: ${(meta.phrases || []).join(", ")}</div>
-          `;
+          if (meta.base_model) {
+            trainMeta.innerHTML = `
+              <div>epochs: ${meta.epochs ?? "n/a"}</div>
+              <div>batch_size: ${meta.batch_size ?? "n/a"}</div>
+              <div>base_model: ${meta.base_model}</div>
+              <div>channels: ${meta.channels ?? "n/a"}</div>
+              <div>kernels: ${meta.kernels ?? "n/a"}</div>
+              <div>phrases: ${(meta.phrases || []).join(", ")}</div>
+            `;
+          } else {
+            trainMeta.innerHTML = `
+              <div>epochs: ${meta.epochs ?? "n/a"}</div>
+              <div>train_seconds: ${meta.train_seconds ? meta.train_seconds.toFixed(1) : "n/a"}</div>
+              <div>target_mode: ${meta.target_mode ?? "n/a"}</div>
+              <div>band_downsample: ${meta.band_downsample ?? "n/a"}</div>
+              <div>band_bits: ${meta.band_bits ?? "n/a"}</div>
+              <div>phrases: ${(meta.phrases || []).join(", ")}</div>
+            `;
+          }
         }
         if (!data.running) {
           clearInterval(trainPoll);
@@ -1090,7 +1315,63 @@
         return buffer;
       }
 
-      async function buildBandedPreview(word, bits) {
+      const targetAudioCache = new Map();
+
+      function getAudioContext() {
+        if (!window._wordAudioContext) {
+          window._wordAudioContext = new AudioContext();
+        }
+        return window._wordAudioContext;
+      }
+
+      async function loadTargetSamples(path) {
+        if (targetAudioCache.has(path)) {
+          return targetAudioCache.get(path);
+        }
+        const res = await fetch(`/api/file?path=${encodeURIComponent(path)}`);
+        if (!res.ok) {
+          throw new Error(`Failed to load target wav: ${path}`);
+        }
+        const buf = await res.arrayBuffer();
+        const audioCtx = getAudioContext();
+        const audioData = await audioCtx.decodeAudioData(buf);
+        const samples = new Float32Array(audioData.getChannelData(0));
+        const payload = { samples, sampleRate: audioData.sampleRate };
+        targetAudioCache.set(path, payload);
+        return payload;
+      }
+
+      function goertzelPower(samples, sampleRate, freq) {
+        const w = (2 * Math.PI * freq) / sampleRate;
+        const coeff = 2 * Math.cos(w);
+        let sPrev = 0;
+        let sPrev2 = 0;
+        for (let i = 0; i < samples.length; i++) {
+          const s = samples[i] + coeff * sPrev - sPrev2;
+          sPrev2 = sPrev;
+          sPrev = s;
+        }
+        const power = sPrev2 * sPrev2 + sPrev * sPrev - coeff * sPrev * sPrev2;
+        return Math.max(power, 0);
+      }
+
+      function humProbe(residual, sampleRate) {
+        const candidates = [50, 60, 100, 120, 180, 240, 300];
+        let rms = 0;
+        for (let i = 0; i < residual.length; i++) {
+          rms += residual[i] * residual[i];
+        }
+        rms = Math.sqrt(rms / residual.length) + 1e-8;
+        const scored = candidates.map((freq) => {
+          const power = goertzelPower(residual, sampleRate, freq);
+          const amp = Math.sqrt(power) / residual.length;
+          return { freq, amp, rel: amp / rms };
+        });
+        scored.sort((a, b) => b.rel - a.rel);
+        return scored.slice(0, 3);
+      }
+
+      async function buildBandedPreview(word, bits, targetPath) {
         if (!manifestCache) {
           throw new Error("Manifest not loaded");
         }
@@ -1135,6 +1416,9 @@
         } else if (bits === 6) {
           q1 = unpackInt6(new Uint8Array(band1Raw.buffer, band1Raw.byteOffset, band1Raw.byteLength), bandLen);
           q2 = unpackInt6(new Uint8Array(band2Raw.buffer, band2Raw.byteOffset, band2Raw.byteLength), bandLen);
+        } else if (bits === 16) {
+          q1 = new Int16Array(band1Raw.buffer, band1Raw.byteOffset, band1Raw.byteLength / 2);
+          q2 = new Int16Array(band2Raw.buffer, band2Raw.byteOffset, band2Raw.byteLength / 2);
         } else {
           q1 = new Int8Array(band1Raw.buffer, band1Raw.byteOffset, band1Raw.byteLength);
           q2 = new Int8Array(band2Raw.buffer, band2Raw.byteOffset, band2Raw.byteLength);
@@ -1151,8 +1435,21 @@
           const idx = Math.floor(i / downsample);
           combined[i] = b1[idx] + b2[idx];
         }
+        let probe = null;
+        if (targetPath) {
+          const targetData = await loadTargetSamples(targetPath);
+          const len = Math.min(targetData.samples.length, combined.length);
+          const residual = new Float32Array(len);
+          for (let i = 0; i < len; i++) {
+            residual[i] = combined[i] - targetData.samples[i];
+          }
+          probe = humProbe(residual, targetData.sampleRate);
+        }
         const wav = buildWav(combined, sampleRate);
-        return URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+        return {
+          url: URL.createObjectURL(new Blob([wav], { type: "audio/wav" })),
+          probe
+        };
       }
 
       function showWordDetails(word) {
@@ -1177,6 +1474,8 @@
           ["band2_int6", stats.items?.band2_int6 ?? "n/a"],
           ["band1_int8", stats.items?.band1_int8 ?? "n/a"],
           ["band2_int8", stats.items?.band2_int8 ?? "n/a"],
+          ["band1_int16", stats.items?.band1_int16 ?? "n/a"],
+          ["band2_int16", stats.items?.band2_int16 ?? "n/a"],
           ["bands_meta", stats.items?.bands_meta ?? "n/a"],
           ["phonemes_path", meta.phonemes_path || "n/a"],
           ["hints", Object.keys(meta.hints_int16_npy || {}).join(", ") || "n/a"]
@@ -1197,23 +1496,35 @@
         bandHeader.style.marginTop = "10px";
         bandHeader.textContent = "banded recon audio:";
         wordDetails.appendChild(bandHeader);
-        [4, 6, 8].forEach((bits) => {
+        [4, 6, 8, 16].forEach((bits) => {
           const row = document.createElement("div");
           const btn = document.createElement("button");
           btn.textContent = `Build int${bits}`;
           const audio = document.createElement("audio");
           audio.controls = true;
+          const probe = document.createElement("div");
+          probe.className = "status";
+          probe.textContent = "hum probe: n/a";
           btn.addEventListener("click", async () => {
             btn.disabled = true;
             btn.textContent = `Building int${bits}...`;
             try {
-              const url = await buildBandedPreview(word, bits);
-              audio.src = url;
+              const result = await buildBandedPreview(word, bits, meta.target_wav);
+              audio.src = result.url;
               audio.load();
               audio.play();
+              if (result.probe && result.probe.length) {
+                const parts = result.probe.map((item) => {
+                  return `${item.freq}Hz (${item.rel.toFixed(3)})`;
+                });
+                probe.textContent = `hum probe: ${parts.join(", ")}`;
+              } else {
+                probe.textContent = "hum probe: n/a";
+              }
             } catch (err) {
               console.error(err);
               btn.textContent = `Build int${bits} failed`;
+              probe.textContent = "hum probe: failed";
             } finally {
               btn.disabled = false;
               if (btn.textContent.includes("failed")) {
@@ -1224,6 +1535,7 @@
           });
           row.appendChild(btn);
           row.appendChild(audio);
+          row.appendChild(probe);
           wordDetails.appendChild(row);
         });
         const bandBtn = document.createElement("button");
@@ -1239,7 +1551,7 @@
         const selected = Array.from(trainPhrases.selectedOptions).map((o) => o.value);
         const phrases = selected.length ? selected.join("-") : "all";
         const epochs = trainEpochs.value;
-        const target = `b${trainBandBits.value}d${trainBandDownsample.value}`;
+        const target = `b${trainBandBits.value}d${trainBandDownsample.value}_${trainBandRanges.value}_${trainBaseBandMode.value}`;
         const base = `run_${epochs}_${target}_${phrases}`;
         if (base.length <= 80) {
           return base;
@@ -1260,9 +1572,11 @@
       }
 
       runBtn.addEventListener("click", runValidation);
+      refineApplyBtn.addEventListener("click", applyRefiner);
       postulateBtn.addEventListener("click", runPostulate);
       addWordBtn.addEventListener("click", addWord);
       autoPopulateBtn.addEventListener("click", autoPopulateWords);
+      populatePhonemesBtn.addEventListener("click", populatePhonemes);
       micRecordBtn.addEventListener("click", startMicRecord);
       selectAllWords.addEventListener("click", () => {
         Array.from(trainPhrases.options).forEach((option) => {
@@ -1270,6 +1584,7 @@
         });
       });
       trainBtn.addEventListener("click", startTraining);
+      refineBtn.addEventListener("click", startRefineTraining);
       flushBtn.addEventListener("click", flushCache);
       closeOverlay.addEventListener("click", () => {
         wordOverlay.classList.remove("active");
@@ -1310,6 +1625,8 @@
       });
       trainEpochs.addEventListener("change", updateRunId);
       trainBandDownsample.addEventListener("change", updateRunId);
+      trainBandRanges.addEventListener("change", updateRunId);
+      trainBaseBandMode.addEventListener("change", updateRunId);
       trainBandBits.addEventListener("change", updateRunId);
       trainPhrases.addEventListener("change", updateRunId);
 
@@ -1317,6 +1634,7 @@
       loadManifest();
       loadAssets();
       loadModels();
+      loadRefiners();
     </script>
   </body>
 </html>

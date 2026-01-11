@@ -8,20 +8,19 @@ the initial learning objective: reconstruct the target float32 waveform.
 1. Word (e.g., "hello")
 2. Phonemes (sequence)
 3. Target waveform (float32 array, 24,000 samples)
-4. Derived waveform (int16 array, 48,000 samples; 2x length)
-5. Encoding hints (e.g., f'(x), f''(x), integral, or other derivatives)
-   - Example: f'(x) packed as int16 length 6,000 with a defined mapping
-     (stride/window size and offset) for alignment to 24,000 samples.
-6. Source metadata (tts vs mic) and normalization stats (peak, RMS)
+4. Base bands (bands 1+2) stored as int4/6/8/16 with downsample.
+   - Example: downsample=4 -> 6,000 samples per band.
+   - base band mode: avg (single channel) or pair (two channels).
+5. Source metadata (tts vs mic) and normalization stats (peak, RMS)
 
 ## Training focus (Phase 1)
 
-- Task: reconstruct the float32 target waveform from the other inputs.
+- Task: reconstruct the float32 target waveform from word/phoneme inputs and base bands.
 - Output: 24,000 float32 samples aligned to the target.
 
 ## Training focus (Phase 2)
 
-- Randomly mask inputs (derived/hints) to force robustness.
+- Randomly mask base bands to force robustness.
 - Use text-only postulate mode for unseen words (no target stats).
 
 ## Phases and tasks
@@ -51,19 +50,18 @@ the initial learning objective: reconstruct the target float32 waveform.
 ### Phase 1 - Training asset generation
 
 - [x] Generate canonical float32 targets for each phrase.
-- [x] Generate derived int16 waveforms (48,000 samples).
+- [x] Generate base band assets (bands 1+2, downsampled).
 - [x] Compute phoneme sequences for each phrase.
-- [x] Compute hint arrays and mapping metadata.
 - [x] Package assets into a consistent folder layout and manifest.
 - [x] Allow mic-recorded replacements for targets (same pipeline).
 
 ### Phase 2 - Model and training pipeline
 
-- [x] Implement input pipeline for word, phonemes, derived int16, and hints.
+- [x] Implement input pipeline for word, phonemes, and base bands.
 - [x] Build a lightweight model to reconstruct float32 targets.
 - [x] Define reconstruction metrics (MAE/MSE/corr).
 - [x] Train on full inputs until reconstruction targets are met.
-- [x] Train with masking for derived/hints to support text-only postulate.
+- [x] Train with masking for base bands to support text-only postulate.
 
 Run (Phase 2 draft):
 ```
@@ -73,6 +71,10 @@ venv/bin/python scripts/train_reconstruct.py --manifest data/manifest.json
 
 ### Phase 3 - Input ablation and robustness
 
-- [x] Hide hint inputs and retrain for recovery.
-- [x] Hide derived int16 inputs and retrain for recovery.
+- [x] Hide base band inputs and retrain for recovery.
 - [ ] Evaluate text-only postulate quality for unseen words.
+
+### Phase 4 - Refiner (post-processing)
+
+- [x] Add refiner training plumbing (banded -> float32).
+- [ ] Validate refiner improves clarity without muffling.

@@ -181,9 +181,14 @@ def write_band_assets(x_float, sample_rate, derived_dir, word, downsample=2):
     band2 = bandpass_fft(x_float, sample_rate, 240, 3000)
     band1 = downsample_mean(band1, downsample)
     band2 = downsample_mean(band2, downsample)
-    meta = {"downsample": int(downsample), "length": int(band1.shape[0]), "bands": {}}
+    meta = {
+        "downsample": int(downsample),
+        "length": int(band1.shape[0]),
+        "bands": {},
+        "ranges_hz": [[0, 240], [240, 3000]],
+    }
 
-    for bits in (4, 6, 8):
+    for bits in (4, 6, 8, 16):
         q1, s1 = quantize_signed(band1, bits)
         q2, s2 = quantize_signed(band2, bits)
         if bits == 4:
@@ -204,7 +209,7 @@ def write_band_assets(x_float, sample_rate, derived_dir, word, downsample=2):
                 os.path.join(derived_dir, f"{word}_band2_int6.npy"),
                 pack_int6(q2),
             )
-        else:
+        elif bits == 8:
             np.save(
                 os.path.join(derived_dir, f"{word}_band1_int8.npy"),
                 q1.astype(np.int8),
@@ -212,6 +217,15 @@ def write_band_assets(x_float, sample_rate, derived_dir, word, downsample=2):
             np.save(
                 os.path.join(derived_dir, f"{word}_band2_int8.npy"),
                 q2.astype(np.int8),
+            )
+        else:
+            np.save(
+                os.path.join(derived_dir, f"{word}_band1_int16.npy"),
+                q1.astype(np.int16),
+            )
+            np.save(
+                os.path.join(derived_dir, f"{word}_band2_int16.npy"),
+                q2.astype(np.int16),
             )
         meta["bands"][f"int{bits}"] = {
             "scale_band1": float(s1),
@@ -223,10 +237,12 @@ def write_band_assets(x_float, sample_rate, derived_dir, word, downsample=2):
         json.dump(meta, handle, indent=2, sort_keys=True)
 
 
-def synthesize_phrase(phrase, voice, rate, raw_dir):
+def synthesize_phrase(phrase, voice, rate, raw_dir, tts_text=None):
+    if tts_text is None:
+        tts_text = phrase
     aiff_path = os.path.join(raw_dir, f"{phrase}.aiff")
     wav_path = os.path.join(raw_dir, f"{phrase}.wav")
-    run(["say", "-v", voice, "-r", str(rate), "-o", aiff_path, phrase])
+    run(["say", "-v", voice, "-r", str(rate), "-o", aiff_path, tts_text])
     run(
         [
             "ffmpeg",
@@ -263,7 +279,9 @@ def process_pcm16(pcm16, sample_rate, target_seconds, trim_threshold, tail_fade_
     return x_float, peak, rms_target
 
 
-def generate_assets(word, manifest, phonemes=None, output_dir="data", source="tts"):
+def generate_assets(
+    word, manifest, phonemes=None, output_dir="data", source="tts", tts_text=None
+):
     voice = manifest.get("voice", "Samantha")
     rate = manifest.get("rate", 180)
     sample_rate = manifest.get("sample_rate", 24000)
@@ -280,7 +298,7 @@ def generate_assets(word, manifest, phonemes=None, output_dir="data", source="tt
     for path in [raw_dir, targets_dir, derived_dir, hints_dir, phonemes_dir]:
         os.makedirs(path, exist_ok=True)
 
-    raw_wav = synthesize_phrase(word, voice, rate, raw_dir)
+    raw_wav = synthesize_phrase(word, voice, rate, raw_dir, tts_text=tts_text)
     sr, pcm16 = read_pcm16_mono(raw_wav)
     if sr != sample_rate:
         raise ValueError(f"expected {sample_rate} Hz, got {sr} Hz")
@@ -428,6 +446,7 @@ def add_word(
     word,
     phonemes=None,
     output_dir="data",
+    tts_text=None,
 ):
     if not os.path.exists(manifest_path):
         os.makedirs(os.path.dirname(manifest_path), exist_ok=True)
@@ -457,7 +476,13 @@ def add_word(
     if word in manifest["phrases"]:
         raise ValueError(f"word already exists: {word}")
 
-    assets = generate_assets(word, manifest, phonemes=phonemes, output_dir=output_dir)
+    assets = generate_assets(
+        word,
+        manifest,
+        phonemes=phonemes,
+        output_dir=output_dir,
+        tts_text=tts_text,
+    )
     manifest["phrases"][word] = assets
 
     with open(manifest_path, "w", encoding="ascii") as handle:

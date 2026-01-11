@@ -19,7 +19,7 @@ Generate training assets (macOS `say`, voice Samantha):
 venv/bin/python main.py generate-assets
 ```
 
-Train the reconstruction model:
+Train the reconstruction model (bands 1+2):
 ```
 venv/bin/python main.py train
 ```
@@ -82,8 +82,9 @@ venv/bin/python main.py dashboard --port 8080
 From the dashboard, you can:
 - Add words (TTS or mic)
 - Record mic audio to replace targets
-- Train models (disable hints or mask derived/hints)
-- Run validation and postulate modes
+- Populate phoneme entries (adds `ph_*` words)
+- Train banded models (bands 1+2, base band avg/pair)
+- Run validation/postulate, then apply the refiner
 - Generate text-only postulates (no target stats)
 
 ## Mic recording (dashboard)
@@ -127,6 +128,7 @@ This generates audio without any target or hint wave inputs.
 - `scripts/eval_reconstruct.py` - Report MAE/MSE vs targets.
 - `scripts/convert_tflite.py` - Convert to TFLite and optionally check parity.
 - `scripts/validate_phrase.py` - Validate or postulate with mode controls.
+- `scripts/train_refine.py` - Train a refiner model (banded output -> float32).
 - `main.py` - CLI wrapper.
 
 ## Data layout (generated)
@@ -147,13 +149,15 @@ data/
   derived/
     hello_int16.npy
     goodbye_int16.npy
+    hello_band1_int8.npy
+    hello_band2_int8.npy
+    hello_band1_int16.npy
+    hello_band2_int16.npy
+    hello_bands_meta.json
   hints/
     hello_f1_int16.npy
     hello_f2_int16.npy
     hello_integral_int16.npy
-    goodbye_f1_int16.npy
-    goodbye_f2_int16.npy
-    goodbye_integral_int16.npy
   phonemes/
     hello.txt
     goodbye.txt
@@ -164,6 +168,11 @@ data/
 After training, the model is saved to:
 ```
 artifacts/reconstruct/saved_model/
+```
+
+Refiner outputs are saved to:
+```
+artifacts/refine/<run_id>/
 ```
 
 ## Next steps

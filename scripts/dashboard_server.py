@@ -6,12 +6,15 @@ import os
 import sys
 import subprocess
 import urllib.parse
+import wave
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from subprocess import Popen
 from time import time
 
-from validate_phrase import run_validation, run_postulate
-from add_word import add_word, upsert_word_from_wav
+import numpy as np
+
+from validate_phrase import load_manifest, load_vocab, run_postulate, run_validation
+from add_word import add_word, generate_assets, generate_phonemes, upsert_word_from_wav
 
 
 def read_json(path):
@@ -71,7 +74,7 @@ def assets_stats(manifest_path):
         items["bands_meta"] = file_size(
             os.path.join(bands_dir, f"{phrase}_bands_meta.json")
         )
-        for bit in ("int4", "int6", "int8"):
+        for bit in ("int4", "int6", "int8", "int16"):
             items[f"band1_{bit}"] = file_size(
                 os.path.join(bands_dir, f"{phrase}_band1_{bit}.npy")
             )
@@ -83,7 +86,7 @@ def assets_stats(manifest_path):
             items[f"hint_{name}"] = file_size(path)
         full_total = sum(size for size in items.values() if size is not None)
         band_total = None
-        for bit in ("int4", "int6", "int8"):
+        for bit in ("int4", "int6", "int8", "int16"):
             b1 = items.get(f"band1_{bit}")
             b2 = items.get(f"band2_{bit}")
             if b1 is not None and b2 is not None:
@@ -98,6 +101,155 @@ def assets_stats(manifest_path):
             "items": items,
         }
     return phrases
+
+
+def populate_phonemes(manifest_path):
+    manifest = read_json(manifest_path)
+    if not manifest or "phrases" not in manifest:
+        return {"added": [], "updated": [], "skipped": []}
+
+    phoneme_inventory = [
+        "AA0",
+        "AA1",
+        "AA2",
+        "AE0",
+        "AE1",
+        "AE2",
+        "AH0",
+        "AH1",
+        "AH2",
+        "AO0",
+        "AO1",
+        "AO2",
+        "AW0",
+        "AW1",
+        "AW2",
+        "AY0",
+        "AY1",
+        "AY2",
+        "EH0",
+        "EH1",
+        "EH2",
+        "ER0",
+        "ER1",
+        "ER2",
+        "EY0",
+        "EY1",
+        "EY2",
+        "IH0",
+        "IH1",
+        "IH2",
+        "IY0",
+        "IY1",
+        "IY2",
+        "OW0",
+        "OW1",
+        "OW2",
+        "OY0",
+        "OY1",
+        "OY2",
+        "UH0",
+        "UH1",
+        "UH2",
+        "UW0",
+        "UW1",
+        "UW2",
+        "B",
+        "CH",
+        "D",
+        "DH",
+        "F",
+        "G",
+        "HH",
+        "JH",
+        "K",
+        "L",
+        "M",
+        "N",
+        "NG",
+        "P",
+        "R",
+        "S",
+        "SH",
+        "T",
+        "TH",
+        "V",
+        "W",
+        "Y",
+        "Z",
+        "ZH",
+    ]
+    tts_map = {
+        "AA": "ah",
+        "AE": "a",
+        "AH": "uh",
+        "AO": "aw",
+        "AW": "ow",
+        "AY": "eye",
+        "EH": "eh",
+        "ER": "er",
+        "EY": "ay",
+        "IH": "ih",
+        "IY": "ee",
+        "OW": "oh",
+        "OY": "oy",
+        "UH": "uh",
+        "UW": "oo",
+        "B": "buh",
+        "CH": "chuh",
+        "D": "duh",
+        "DH": "thuh",
+        "F": "fuh",
+        "G": "guh",
+        "HH": "huh",
+        "JH": "juh",
+        "K": "kuh",
+        "L": "luh",
+        "M": "muh",
+        "N": "nuh",
+        "NG": "ng",
+        "P": "puh",
+        "R": "ruh",
+        "S": "suh",
+        "SH": "shuh",
+        "T": "tuh",
+        "TH": "thuh",
+        "V": "vuh",
+        "W": "wuh",
+        "Y": "yuh",
+        "Z": "zuh",
+        "ZH": "zhuh",
+    }
+    added = []
+    updated = []
+    skipped = []
+    for phoneme in phoneme_inventory:
+        word = f"ph_{phoneme.lower()}"
+        base = phoneme.rstrip("012")
+        tts_text = tts_map.get(base, base.lower())
+        existing = manifest["phrases"].get(word)
+        if not existing:
+            add_word(manifest_path, word, phonemes=[phoneme], tts_text=tts_text)
+            added.append(word)
+            continue
+        existing_assets = generate_assets(
+            word,
+            manifest,
+            phonemes=[phoneme],
+            output_dir="data",
+            tts_text=tts_text,
+        )
+        manifest["phrases"][word] = existing_assets
+        updated.append(word)
+    if updated:
+        with open(manifest_path, "w", encoding="ascii") as handle:
+            json.dump(manifest, handle, indent=2, sort_keys=True)
+    return {
+        "added": added,
+        "updated": updated,
+        "skipped": skipped,
+        "total": len(phoneme_inventory),
+    }
 
 
 def list_models(base_dir):
@@ -150,6 +302,146 @@ def list_models(base_dir):
                 }
             )
     return models
+
+
+def list_refiners(base_dir):
+    models = []
+    if not os.path.isdir(base_dir):
+        return models
+    for name in sorted(os.listdir(base_dir)):
+        run_dir = os.path.join(base_dir, name)
+        if not os.path.isdir(run_dir):
+            continue
+        keras_path = os.path.join(run_dir, "model.keras")
+        if not os.path.exists(keras_path):
+            continue
+        run_meta = os.path.join(run_dir, "run.json")
+        run_data = read_json(run_meta) if os.path.exists(run_meta) else None
+        models.append(
+            {
+                "id": name,
+                "dir": run_dir,
+                "keras": keras_path,
+                "run": run_data,
+                "sizes": {"keras": file_size(keras_path)},
+            }
+        )
+    return models
+
+
+def read_wav_float(path):
+    with wave.open(path, "rb") as handle:
+        channels = handle.getnchannels()
+        sample_rate = handle.getframerate()
+        sampwidth = handle.getsampwidth()
+        frames = handle.readframes(handle.getnframes())
+    if sampwidth != 2:
+        raise ValueError(f"unsupported wav sample width: {sampwidth}")
+    data = np.frombuffer(frames, dtype=np.int16)
+    if channels > 1:
+        data = data.reshape(-1, channels).mean(axis=1)
+    return sample_rate, (data.astype(np.float32) / 32768.0)
+
+
+def write_wav_float(path, sample_rate, samples):
+    ensure_dir(os.path.dirname(path))
+    samples = np.clip(samples, -1.0, 1.0)
+    pcm = np.round(samples * 32767.0).astype(np.int16)
+    with wave.open(path, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(sample_rate)
+        handle.writeframes(pcm.tobytes())
+
+
+def build_refine_features(input_wave, phrase, word_to_id, phoneme_vocab, phonemes):
+    target_len = input_wave.shape[0]
+    word_vec = np.zeros(len(word_to_id), dtype=np.float32)
+    word_id = word_to_id.get(phrase)
+    if word_id is not None:
+        word_vec[word_id] = 1.0
+    phoneme_vec = np.zeros(len(phoneme_vocab), dtype=np.float32)
+    for token in phonemes or []:
+        idx = phoneme_vocab.get(token, phoneme_vocab.get("<unk>", 1))
+        phoneme_vec[idx] += 1.0
+    word_block = np.tile(word_vec[None, :], (target_len, 1))
+    phoneme_block = np.tile(phoneme_vec[None, :], (target_len, 1))
+    wave_block = input_wave.astype(np.float32).reshape(target_len, 1)
+    return np.concatenate([wave_block, word_block, phoneme_block], axis=-1)
+
+
+def apply_refiner(payload):
+    refiner_id = payload.get("refiner_id")
+    phrase = payload.get("phrase")
+    inputs = payload.get("inputs") or {}
+    if not refiner_id or not phrase:
+        return {"error": "missing refiner_id or phrase"}
+    refiners = list_refiners("artifacts/refine")
+    refiner = next((r for r in refiners if r["id"] == refiner_id), None)
+    if not refiner:
+        return {"error": "refiner not found"}
+    run_meta = refiner.get("run") or {}
+    base_model_path = run_meta.get("base_model_path")
+    if not base_model_path:
+        base_model_id = run_meta.get("base_model")
+        if base_model_id:
+            if os.path.exists(base_model_id):
+                base_model_path = (
+                    os.path.join(base_model_id, "model.keras")
+                    if os.path.isdir(base_model_id)
+                    else base_model_id
+                )
+            else:
+                base_model_path = os.path.join(
+                    "artifacts", "reconstruct", base_model_id, "model.keras"
+                )
+    if not base_model_path or not os.path.exists(base_model_path):
+        return {"error": "refiner base_model_path missing"}
+
+    manifest = load_manifest("data/manifest.json")
+    meta = manifest.get("phrases", {}).get(phrase)
+    if not meta:
+        return {"error": f"phrase not found: {phrase}"}
+    base_dir = os.path.dirname(base_model_path)
+    word_to_id, phoneme_vocab = load_vocab(base_dir, manifest)
+    phonemes = meta.get("phonemes", [])
+    target_len = int(round(manifest["sample_rate"] * manifest["target_seconds"]))
+
+    import tensorflow as tf
+
+    model = tf.keras.models.load_model(refiner["keras"], safe_mode=False)
+    outputs = {}
+    for key, input_path in inputs.items():
+        if not input_path:
+            continue
+        if not is_allowed_path(input_path):
+            return {"error": f"forbidden path: {input_path}"}
+        if not os.path.exists(input_path):
+            return {"error": f"missing input: {input_path}"}
+        sample_rate, wave_data = read_wav_float(input_path)
+        if sample_rate != manifest["sample_rate"]:
+            return {"error": "sample rate mismatch for refiner input"}
+        if wave_data.shape[0] != target_len:
+            if wave_data.shape[0] < target_len:
+                pad = target_len - wave_data.shape[0]
+                wave_data = np.pad(wave_data, (0, pad), mode="constant")
+            else:
+                wave_data = wave_data[:target_len]
+        features = build_refine_features(
+            wave_data, phrase, word_to_id, phoneme_vocab, phonemes
+        )
+        pred = model.predict(features[None, ...], verbose=0)[0]
+        if pred.ndim > 1:
+            pred = pred[:, 0]
+        base_name = os.path.splitext(os.path.basename(input_path))[0]
+        out_path = os.path.join(
+            "artifacts",
+            "validate",
+            f"{base_name}_refined_{refiner_id}.wav",
+        )
+        write_wav_float(out_path, manifest["sample_rate"], pred)
+        outputs[f"{key}_path"] = out_path
+    return outputs
 
 
 def convert_model(model_id):
@@ -225,6 +517,8 @@ def run_training(payload):
     target_mode = payload.get("target_mode", "full")
     band_downsample = str(payload.get("band_downsample", 2))
     band_bits = str(payload.get("band_bits", 4))
+    band_ranges = payload.get("band_ranges", "default")
+    base_band_mode = payload.get("base_band_mode", "pair")
     channels = str(payload.get("channels", 64))
     word_embed_dim = str(payload.get("word_embed_dim", 16))
     phoneme_embed_dim = str(payload.get("phoneme_embed_dim", 16))
@@ -258,6 +552,10 @@ def run_training(payload):
         band_downsample,
         "--band-bits",
         band_bits,
+        "--band-ranges",
+        str(band_ranges),
+        "--base-band-mode",
+        str(base_band_mode),
         "--demo-output",
         "html/tflite_demo.html",
         "--run-id",
@@ -289,6 +587,52 @@ def run_training(payload):
         "target_mode": target_mode,
         "band_downsample": band_downsample,
         "band_bits": band_bits,
+    }
+    save_job(run_id, job)
+    return job
+
+
+def run_refine_training(payload):
+    run_id = payload.get("run_id") or f"refine_{int(time())}"
+    if len(run_id) > 80:
+        import hashlib
+        digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:8]
+        run_id = f"{run_id[:60].rstrip('-')}_h{digest}"
+    epochs = str(payload.get("epochs", 100))
+    batch_size = str(payload.get("batch_size", 2))
+    base_model = payload.get("base_model") or ""
+
+    log_path = os.path.join("artifacts/train_jobs", f"{run_id}.log")
+    ensure_dir("artifacts/train_jobs")
+    log_handle = open(log_path, "w", encoding="utf-8")
+
+    cmd = [
+        sys.executable,
+        os.path.join(os.path.dirname(__file__), "train_refine.py"),
+        "--epochs",
+        epochs,
+        "--batch-size",
+        batch_size,
+        "--base-model",
+        base_model,
+        "--run-id",
+        run_id,
+    ]
+    process = Popen(
+        cmd,
+        cwd=os.path.join(os.path.dirname(__file__), ".."),
+        stdout=log_handle,
+        stderr=log_handle,
+    )
+    job = {
+        "id": run_id,
+        "pid": process.pid,
+        "log_path": log_path,
+        "command": cmd,
+        "start_time": int(time()),
+        "base_model": base_model,
+        "epochs": epochs,
+        "batch_size": batch_size,
     }
     save_job(run_id, job)
     return job
@@ -375,6 +719,7 @@ ALLOWED_FILE_PREFIXES = [
     os.path.realpath("artifacts/validate"),
     os.path.realpath("artifacts/train_jobs"),
     os.path.realpath("artifacts/postulate"),
+    os.path.realpath("artifacts/refine"),
 ]
 
 
@@ -401,6 +746,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._send_json(assets_stats("data/manifest.json"))
         if parsed.path == "/api/models":
             return self._send_json(list_models("artifacts/reconstruct"))
+        if parsed.path == "/api/refine-models":
+            return self._send_json(list_refiners("artifacts/refine"))
         if parsed.path == "/api/runs":
             return self._send_json(list_runs("artifacts/reconstruct"))
         if parsed.path == "/api/train-status":
@@ -435,6 +782,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             run_path = os.path.join("artifacts/reconstruct", job_id, "run.json")
             if os.path.exists(run_path):
                 run_meta = read_json(run_path)
+            else:
+                refine_path = os.path.join("artifacts/refine", job_id, "run.json")
+                if os.path.exists(refine_path):
+                    run_meta = read_json(refine_path)
             payload = {
                 "id": job_id,
                 "running": running,
@@ -460,6 +811,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             mode = params.get("mode", ["full"])[0]
             post_fade_ms = float(params.get("post_fade_ms", ["20.0"])[0])
             post_rms = params.get("post_rms", ["1"])[0] != "0"
+            post_hp_hz = float(params.get("post_hp_hz", ["0.0"])[0])
             model_id = params.get("model_id", ["root"])[0]
             models = list_models("artifacts/reconstruct")
             model = next((m for m in models if m["id"] == model_id), None)
@@ -476,6 +828,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 mode=mode,
                 post_fade_ms=post_fade_ms,
                 post_rms_normalize=post_rms,
+                post_highpass_hz=post_hp_hz,
             )
             return self._send_json(result)
         return super().do_GET()
@@ -491,9 +844,30 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 return self._send_json({"error": "invalid json"}, code=400)
             job = run_training(payload)
             return self._send_json(job, code=201)
+        if parsed.path == "/api/refine-train":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                return self._send_json({"error": "invalid json"}, code=400)
+            job = run_refine_training(payload)
+            return self._send_json(job, code=201)
+        if parsed.path == "/api/refine-apply":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                return self._send_json({"error": "invalid json"}, code=400)
+            result = apply_refiner(payload)
+            return self._send_json(result, code=200)
         if parsed.path == "/api/flush":
             removed = flush_cache()
             return self._send_json({"removed": removed}, code=200)
+        if parsed.path == "/api/populate-phonemes":
+            result = populate_phonemes("data/manifest.json")
+            return self._send_json(result, code=200)
         if parsed.path == "/api/word":
             length = int(self.headers.get("Content-Length", "0"))
             raw = self.rfile.read(length)

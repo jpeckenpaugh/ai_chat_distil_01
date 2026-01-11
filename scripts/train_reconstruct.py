@@ -108,7 +108,13 @@ def unpack_int6(packed, length):
     return out
 
 
-def load_precomputed_bands(phrase, band_bits, band_downsample):
+def resolve_band_ranges(band_ranges):
+    if band_ranges == "wide":
+        return [(0, 360), (360, 3600)]
+    return [(0, 240), (240, 3000)]
+
+
+def load_precomputed_bands(phrase, band_bits, band_downsample, band_ranges):
     bands_dir = os.path.join("data", "derived")
     meta_path = os.path.join(bands_dir, f"{phrase}_bands_meta.json")
     if not os.path.exists(meta_path):
@@ -116,6 +122,12 @@ def load_precomputed_bands(phrase, band_bits, band_downsample):
     with open(meta_path, "r", encoding="ascii") as handle:
         meta = json.load(handle)
     if int(meta.get("downsample", -1)) != int(band_downsample):
+        return None
+    requested_ranges = resolve_band_ranges(band_ranges)
+    meta_ranges = meta.get("ranges_hz")
+    if meta_ranges is not None and meta_ranges != requested_ranges:
+        return None
+    if meta_ranges is None and band_ranges != "default":
         return None
     band_len = int(meta.get("length", 0))
     if band_len <= 0:
@@ -140,6 +152,9 @@ def load_precomputed_bands(phrase, band_bits, band_downsample):
     elif band_bits == 6:
         q1 = unpack_int6(raw1.astype(np.uint8), band_len)
         q2 = unpack_int6(raw2.astype(np.uint8), band_len)
+    elif band_bits == 16:
+        q1 = raw1.astype(np.int16)
+        q2 = raw2.astype(np.int16)
     else:
         q1 = raw1.astype(np.int8).astype(np.int16)
         q2 = raw2.astype(np.int8).astype(np.int16)
@@ -213,7 +228,9 @@ def build_dataset(
     target_mode="full",
     band_downsample=2,
     band_bits=4,
+    band_ranges="default",
     base_bands=None,
+    base_band_mode="pair",
 ):
     phrases = list(manifest["phrases"].keys())
     if phrases_filter:
@@ -277,13 +294,20 @@ def build_dataset(
             features = np.concatenate([base, time_block, word_block, phoneme_block], axis=-1)
 
             if target_mode == "bands12":
-                loaded = load_precomputed_bands(phrase, band_bits, band_downsample)
+                loaded = load_precomputed_bands(
+                    phrase, band_bits, band_downsample, band_ranges
+                )
                 computed_bands = False
                 if loaded is not None:
                     band1, band2 = loaded
                 else:
-                    band1 = bandpass_fft(target, manifest["sample_rate"], 0, 240)
-                    band2 = bandpass_fft(target, manifest["sample_rate"], 240, 3000)
+                    ranges = resolve_band_ranges(band_ranges)
+                    band1 = bandpass_fft(
+                        target, manifest["sample_rate"], ranges[0][0], ranges[0][1]
+                    )
+                    band2 = bandpass_fft(
+                        target, manifest["sample_rate"], ranges[1][0], ranges[1][1]
+                    )
                     band1 = downsample_mean(band1, band_downsample)
                     band2 = downsample_mean(band2, band_downsample)
                     q1, s1 = quantize_signed(band1, band_bits)
@@ -295,8 +319,13 @@ def build_dataset(
                 raw_band2 = band2
                 if base_bands is not None:
                     base = base_bands[word_to_id[phrase]]
-                    band1 = band1 - base[:, 0]
-                    band2 = band2 - base[:, 1]
+                    if base.shape[1] == 1:
+                        base_avg = base[:, 0]
+                        band1 = band1 - base_avg
+                        band2 = band2 - base_avg
+                    else:
+                        band1 = band1 - base[:, 0]
+                        band2 = band2 - base[:, 1]
                 if not debug_dumped:
                     debug_dumped = True
                     bands_meta_path = os.path.join("data", "derived", f"{phrase}_bands_meta.json")
@@ -323,11 +352,18 @@ def build_dataset(
                         f"raw band2 min/max={float(raw_band2.min()):.4f}/{float(raw_band2.max()):.4f}"
                     )
                     if base_bands is not None:
-                        print(
-                            f"[debug] base min/max="
-                            f"{float(base[:,0].min()):.4f}/{float(base[:,0].max()):.4f} "
-                            f"{float(base[:,1].min()):.4f}/{float(base[:,1].max()):.4f}"
-                        )
+                        if base.shape[1] == 1:
+                            print(
+                                f"[debug] base(min/max avg)="
+                                f"{float(base[:,0].min()):.4f}/{float(base[:,0].max()):.4f} "
+                                f"mode={base_band_mode}"
+                            )
+                        else:
+                            print(
+                                f"[debug] base min/max="
+                                f"{float(base[:,0].min()):.4f}/{float(base[:,0].max()):.4f} "
+                                f"{float(base[:,1].min()):.4f}/{float(base[:,1].max()):.4f}"
+                            )
                         print(
                             f"[debug] residual min/max="
                             f"{float(band1.min()):.4f}/{float(band1.max()):.4f} "
@@ -355,6 +391,15 @@ def build_dataset(
                             os.path.join(bands_dir, f"{phrase}_band2_int6.npy"),
                             pack_int6(q2),
                         )
+                    elif band_bits == 16:
+                        np.save(
+                            os.path.join(bands_dir, f"{phrase}_band1_int16.npy"),
+                            q1.astype(np.int16),
+                        )
+                        np.save(
+                            os.path.join(bands_dir, f"{phrase}_band2_int16.npy"),
+                            q2.astype(np.int16),
+                        )
                     else:
                         np.save(
                             os.path.join(bands_dir, f"{phrase}_band1_int8.npy"),
@@ -365,12 +410,14 @@ def build_dataset(
                             q2.astype(np.int8),
                         )
                     meta_path = os.path.join(bands_dir, f"{phrase}_bands_meta.json")
+                    ranges = resolve_band_ranges(band_ranges)
                     with open(meta_path, "w", encoding="ascii") as handle:
                         json.dump(
                             {
                                 "bits": band_bits,
                                 "downsample": band_downsample,
                                 "length": int(band1.shape[0]),
+                                "ranges_hz": ranges,
                                 "scale_band1": float(s1),
                                 "scale_band2": float(s2),
                             },
@@ -500,6 +547,10 @@ def main():
     parser.add_argument("--target-mode", choices=["full", "bands12"], default="full")
     parser.add_argument("--band-downsample", type=int, default=2)
     parser.add_argument("--band-bits", type=int, default=4)
+    parser.add_argument("--band-ranges", choices=["default", "wide"], default="default")
+    parser.add_argument(
+        "--base-band-mode", choices=["pair", "avg"], default="pair"
+    )
     parser.add_argument("--output-dir", default="artifacts/reconstruct")
     parser.add_argument("--run-id", default=None)
     parser.add_argument("--phrases", nargs="*", default=None)
@@ -521,12 +572,19 @@ def main():
             if not meta:
                 continue
             target = np.load(meta["target_npy"]).astype(np.float32)
-            loaded = load_precomputed_bands(phrase, args.band_bits, args.band_downsample)
+            loaded = load_precomputed_bands(
+                phrase, args.band_bits, args.band_downsample, args.band_ranges
+            )
             if loaded is not None:
                 band1, band2 = loaded
             else:
-                band1 = bandpass_fft(target, manifest["sample_rate"], 0, 240)
-                band2 = bandpass_fft(target, manifest["sample_rate"], 240, 3000)
+                ranges = resolve_band_ranges(args.band_ranges)
+                band1 = bandpass_fft(
+                    target, manifest["sample_rate"], ranges[0][0], ranges[0][1]
+                )
+                band2 = bandpass_fft(
+                    target, manifest["sample_rate"], ranges[1][0], ranges[1][1]
+                )
                 band1 = downsample_mean(band1, args.band_downsample)
                 band2 = downsample_mean(band2, args.band_downsample)
                 q1, s1 = quantize_signed(band1, args.band_bits)
@@ -536,6 +594,8 @@ def main():
             band_stack.append(np.stack([band1, band2], axis=-1))
         if band_stack:
             base_bands = np.stack(band_stack, axis=0).astype(np.float32)
+            if args.base_band_mode == "avg":
+                base_bands = np.mean(base_bands, axis=2, keepdims=True)
 
     dataset, word_to_id, phoneme_vocab, feature_dim = build_dataset(
         manifest,
@@ -549,7 +609,9 @@ def main():
         target_mode=args.target_mode,
         band_downsample=args.band_downsample,
         band_bits=args.band_bits,
+        band_ranges=args.band_ranges,
         base_bands=base_bands,
+        base_band_mode=args.base_band_mode,
     )
     dataset = dataset.repeat().batch(args.batch_size)
 
@@ -594,7 +656,7 @@ def main():
         "target_mode": args.target_mode,
         "band_downsample": args.band_downsample,
         "band_bits": args.band_bits,
-        "band_ranges_hz": [[0, 240], [240, 3000]],
+        "band_ranges_hz": resolve_band_ranges(args.band_ranges),
         "phrases": args.phrases or list(word_to_id.keys()),
         "word_count": len(word_to_id),
         "phoneme_count": len(phoneme_vocab),
@@ -605,39 +667,71 @@ def main():
         "channels": args.channels,
         "word_embed_dim": args.word_embed_dim,
         "phoneme_embed_dim": args.phoneme_embed_dim,
+        "base_band_mode": args.base_band_mode,
         "timestamp": int(time.time()),
     }
     if base_bands is not None:
         scales = {}
         band_len = base_bands.shape[1]
+        base_channels = base_bands.shape[2]
+        base_int16 = np.zeros_like(base_bands, dtype=np.int16)
         base_int8 = np.zeros_like(base_bands, dtype=np.int8)
         base_int6 = np.zeros(
-            (base_bands.shape[0], (band_len * 6 + 7) // 8, 2), dtype=np.uint8
+            (base_bands.shape[0], (band_len * 6 + 7) // 8, base_channels),
+            dtype=np.uint8,
         )
         base_int4 = np.zeros(
-            (base_bands.shape[0], (band_len + 1) // 2, 2), dtype=np.uint8
+            (base_bands.shape[0], (band_len + 1) // 2, base_channels),
+            dtype=np.uint8,
         )
         for word, idx in word_to_id.items():
-            b1 = base_bands[idx, :, 0]
-            b2 = base_bands[idx, :, 1]
-            q1, s1_8 = quantize_signed(b1, 8)
-            q2, s2_8 = quantize_signed(b2, 8)
-            base_int8[idx, :, 0] = q1.astype(np.int8)
-            base_int8[idx, :, 1] = q2.astype(np.int8)
-            q1, s1_6 = quantize_signed(b1, 6)
-            q2, s2_6 = quantize_signed(b2, 6)
-            base_int6[idx, :, 0] = pack_int6(q1).astype(np.uint8)
-            base_int6[idx, :, 1] = pack_int6(q2).astype(np.uint8)
-            q1, s1_4 = quantize_signed(b1, 4)
-            q2, s2_4 = quantize_signed(b2, 4)
-            base_int4[idx, :, 0] = pack_int4(q1).astype(np.uint8)
-            base_int4[idx, :, 1] = pack_int4(q2).astype(np.uint8)
-            if args.band_bits == 8:
-                scales[word] = {"scale_band1": float(s1_8), "scale_band2": float(s2_8)}
-            elif args.band_bits == 6:
-                scales[word] = {"scale_band1": float(s1_6), "scale_band2": float(s2_6)}
+            if base_channels == 1:
+                b1 = base_bands[idx, :, 0]
+                q1, s1_16 = quantize_signed(b1, 16)
+                base_int16[idx, :, 0] = q1.astype(np.int16)
+                q1, s1_8 = quantize_signed(b1, 8)
+                base_int8[idx, :, 0] = q1.astype(np.int8)
+                q1, s1_6 = quantize_signed(b1, 6)
+                base_int6[idx, :, 0] = pack_int6(q1).astype(np.uint8)
+                q1, s1_4 = quantize_signed(b1, 4)
+                base_int4[idx, :, 0] = pack_int4(q1).astype(np.uint8)
+                if args.band_bits == 16:
+                    scale = float(s1_16)
+                elif args.band_bits == 8:
+                    scale = float(s1_8)
+                elif args.band_bits == 6:
+                    scale = float(s1_6)
+                else:
+                    scale = float(s1_4)
+                scales[word] = {"scale_band1": scale, "scale_band2": scale}
             else:
-                scales[word] = {"scale_band1": float(s1_4), "scale_band2": float(s2_4)}
+                b1 = base_bands[idx, :, 0]
+                b2 = base_bands[idx, :, 1]
+                q1, s1_16 = quantize_signed(b1, 16)
+                q2, s2_16 = quantize_signed(b2, 16)
+                base_int16[idx, :, 0] = q1.astype(np.int16)
+                base_int16[idx, :, 1] = q2.astype(np.int16)
+                q1, s1_8 = quantize_signed(b1, 8)
+                q2, s2_8 = quantize_signed(b2, 8)
+                base_int8[idx, :, 0] = q1.astype(np.int8)
+                base_int8[idx, :, 1] = q2.astype(np.int8)
+                q1, s1_6 = quantize_signed(b1, 6)
+                q2, s2_6 = quantize_signed(b2, 6)
+                base_int6[idx, :, 0] = pack_int6(q1).astype(np.uint8)
+                base_int6[idx, :, 1] = pack_int6(q2).astype(np.uint8)
+                q1, s1_4 = quantize_signed(b1, 4)
+                q2, s2_4 = quantize_signed(b2, 4)
+                base_int4[idx, :, 0] = pack_int4(q1).astype(np.uint8)
+                base_int4[idx, :, 1] = pack_int4(q2).astype(np.uint8)
+                if args.band_bits == 16:
+                    scales[word] = {"scale_band1": float(s1_16), "scale_band2": float(s2_16)}
+                elif args.band_bits == 8:
+                    scales[word] = {"scale_band1": float(s1_8), "scale_band2": float(s2_8)}
+                elif args.band_bits == 6:
+                    scales[word] = {"scale_band1": float(s1_6), "scale_band2": float(s2_6)}
+                else:
+                    scales[word] = {"scale_band1": float(s1_4), "scale_band2": float(s2_4)}
+        np.save(os.path.join(args.output_dir, "base_bands_int16.npy"), base_int16)
         np.save(os.path.join(args.output_dir, "base_bands_int8.npy"), base_int8)
         np.save(os.path.join(args.output_dir, "base_bands_int6.npy"), base_int6)
         np.save(os.path.join(args.output_dir, "base_bands_int4.npy"), base_int4)
@@ -648,6 +742,8 @@ def main():
                     "bits": args.band_bits,
                     "length": int(band_len),
                     "downsample": args.band_downsample,
+                    "base_channels": int(base_channels),
+                    "base_mode": args.base_band_mode,
                     "scales": scales,
                 },
                 handle,

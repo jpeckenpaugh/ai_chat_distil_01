@@ -56,6 +56,8 @@ def main():
     train_parser.add_argument("--target-mode", default="full")
     train_parser.add_argument("--band-downsample", default="2")
     train_parser.add_argument("--band-bits", default="4")
+    train_parser.add_argument("--band-ranges", default="default")
+    train_parser.add_argument("--base-band-mode", default="pair")
     train_parser.add_argument("--output-dir", default="artifacts/reconstruct")
     train_parser.add_argument("--run-id", default=None)
     train_parser.add_argument("--phrases", nargs="*", default=None)
@@ -91,6 +93,8 @@ def main():
     build_parser.add_argument("--target-mode", default="full")
     build_parser.add_argument("--band-downsample", default="2")
     build_parser.add_argument("--band-bits", default="4")
+    build_parser.add_argument("--band-ranges", default="default")
+    build_parser.add_argument("--base-band-mode", default="pair")
     build_parser.add_argument("--output-dir", default="artifacts/reconstruct")
     build_parser.add_argument("--demo-output", default="html/tflite_demo.html")
     build_parser.add_argument("--run-id", default=None)
@@ -169,6 +173,8 @@ def main():
         script_args += ["--target-mode", args.target_mode]
         script_args += ["--band-downsample", args.band_downsample]
         script_args += ["--band-bits", args.band_bits]
+        script_args += ["--band-ranges", args.band_ranges]
+        script_args += ["--base-band-mode", args.base_band_mode]
         if args.mask_derived_prob != "0.0":
             script_args += ["--mask-derived-prob", args.mask_derived_prob]
         if args.mask_hints_prob != "0.0":
@@ -252,6 +258,8 @@ def main():
         train_args += ["--target-mode", args.target_mode]
         train_args += ["--band-downsample", args.band_downsample]
         train_args += ["--band-bits", args.band_bits]
+        train_args += ["--band-ranges", args.band_ranges]
+        train_args += ["--base-band-mode", args.base_band_mode]
         if args.mask_derived_prob != "0.0":
             train_args += ["--mask-derived-prob", args.mask_derived_prob]
         if args.mask_hints_prob != "0.0":

@@ -9,14 +9,14 @@ Design explicitly supports later extension to **multiple styles** and **20–50 
 
 ## Current Implementation (POC)
 
-The current repo implements a single lightweight reconstruction model with:
-- Inputs: derived wave (2x int16), hints (f1/f2/integral), word + phoneme features.
-- Optional masking of derived/hints to support text-only postulate.
+The current repo implements a banded reconstruction pipeline with:
+- Inputs: word + phoneme features plus base bands (bands 1+2, downsampled).
+- Base bands are stored per-word (avg or pair) and dequantized at inference.
 - Target: 24k float32 waveform (1.0s at 24 kHz).
 - Sources: TTS (macOS `say`) and mic recordings (filtered + normalized).
+- Optional refiner: post-process banded output to improve fidelity.
 
-Text-only postulate runs with derived/hints zeroed and uses word/phoneme inputs
-only (no target stats).
+Text-only postulate runs with word/phoneme inputs and no target stats.
 
 ---
 
@@ -331,4 +331,3 @@ No architectural change required:
 3. Implement preprocessing + fixed-length normalization
 4. Train Guided Model G + Decoder D until convergence
 5. Add Blind Model B and latent distillation
-

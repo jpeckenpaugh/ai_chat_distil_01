@@ -41,8 +41,8 @@ This task list follows the phases in `OVERVIEW.md` and focuses on:
 
 - [x] Implement a compact Conv1D reconstruction model.
 - [x] Ensure all ops are LiteRT compatible (conv/relu/add/tanh).
-- [x] Train on derived + hints + word/phoneme features.
-- [x] Add masking for derived/hints to support text-only postulate.
+- [x] Train on base bands + word/phoneme features.
+- [x] Add masking for base bands to support text-only postulate.
 - [x] Export SavedModel + .keras + .tflite.
 
 ---
@@ -54,7 +54,23 @@ This task list follows the phases in `OVERVIEW.md` and focuses on:
 
 ---
 
-## Phase 5 - TFLite (LiteRT 2.0) conversion path
+## Phase 5 - Phoneme inventory assets
+
+- [x] Add a phoneme inventory generator (adds `ph_*` words).
+- [ ] Tune phoneme TTS mapping to reduce letter-name pronunciation.
+- [x] Add progress feedback for phoneme population.
+
+---
+
+## Phase 6 - Refiner model
+
+- [x] Add refiner training plumbing (banded -> float32).
+- [ ] Add refiner eval metrics (MAE/MSE/corr on target).
+- [ ] Compare refined vs raw audio in Validate.
+
+---
+
+## Phase 7 - TFLite (LiteRT 2.0) conversion path
 
 - [ ] Define a single inference entrypoint per mode (guided and blind).
 - [ ] Ensure model inputs are fixed-shape or use supported dynamic shapes.
@@ -67,7 +83,7 @@ This task list follows the phases in `OVERVIEW.md` and focuses on:
 
 ---
 
-## Phase 6 - Offline inference packaging
+## Phase 8 - Offline inference packaging
 
 - [ ] Package a minimal inference runner (Python or C++) for guided and blind modes.
 - [ ] Add deterministic preprocessing for inference (same as training).
@@ -76,7 +92,7 @@ This task list follows the phases in `OVERVIEW.md` and focuses on:
 
 ---
 
-## Phase 7 - Extension readiness (styles and phrases)
+## Phase 9 - Extension readiness (styles and phrases)
 
 - [ ] Extend phrase and style inventories in config.
 - [ ] Add new gold targets for each (phrase, style).

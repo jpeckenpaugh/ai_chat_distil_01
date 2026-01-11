@@ -107,6 +107,19 @@ def fade_out_tail(x, sample_rate, fade_ms):
     return x
 
 
+def highpass_filter(x, sample_rate, cutoff_hz):
+    if cutoff_hz <= 0:
+        return x
+    dt = 1.0 / float(sample_rate)
+    rc = 1.0 / (2.0 * np.pi * float(cutoff_hz))
+    alpha = rc / (rc + dt)
+    y = np.empty_like(x)
+    y[0] = x[0]
+    for idx in range(1, len(x)):
+        y[idx] = alpha * (y[idx - 1] + x[idx] - x[idx - 1])
+    return y
+
+
 def build_features(
     meta,
     manifest,
@@ -288,6 +301,7 @@ def run_validation(
     mode="full",
     post_fade_ms=20.0,
     post_rms_normalize=True,
+    post_highpass_hz=0.0,
 ):
     def load_run_meta(path):
         base = os.path.dirname(path)
@@ -317,6 +331,7 @@ def run_validation(
             meta = json.load(handle)
         scales = meta.get("scales", {})
         band_len = int(meta.get("length", 0))
+        base_channels = int(meta.get("base_channels", 2))
         if band_len <= 0:
             return None
         raw = np.load(base_path)
@@ -330,16 +345,34 @@ def run_validation(
             return None
         if bits == 4:
             q1 = unpack_int4(raw[idx, :, 0].astype(np.uint8), band_len)
-            q2 = unpack_int4(raw[idx, :, 1].astype(np.uint8), band_len)
+            q2 = (
+                unpack_int4(raw[idx, :, 1].astype(np.uint8), band_len)
+                if base_channels > 1
+                else None
+            )
         elif bits == 6:
             q1 = unpack_int6(raw[idx, :, 0].astype(np.uint8), band_len)
-            q2 = unpack_int6(raw[idx, :, 1].astype(np.uint8), band_len)
+            q2 = (
+                unpack_int6(raw[idx, :, 1].astype(np.uint8), band_len)
+                if base_channels > 1
+                else None
+            )
+        elif bits == 16:
+            q1 = raw[idx, :, 0].astype(np.int16)
+            q2 = raw[idx, :, 1].astype(np.int16) if base_channels > 1 else None
         else:
             q1 = raw[idx, :, 0].astype(np.int8).astype(np.int16)
-            q2 = raw[idx, :, 1].astype(np.int8).astype(np.int16)
+            q2 = raw[idx, :, 1].astype(np.int8).astype(np.int16) if base_channels > 1 else None
         base = np.zeros((band_len, 2), dtype=np.float32)
-        base[:, 0] = q1.astype(np.float32) * float(entry["scale_band1"])
-        base[:, 1] = q2.astype(np.float32) * float(entry["scale_band2"])
+        scale1 = float(entry.get("scale_band1", 1.0))
+        scale2 = float(entry.get("scale_band2", scale1))
+        if base_channels == 1:
+            base_avg = q1.astype(np.float32) * scale1
+            base[:, 0] = base_avg
+            base[:, 1] = base_avg
+        else:
+            base[:, 0] = q1.astype(np.float32) * scale1
+            base[:, 1] = q2.astype(np.float32) * scale2
         return base
     manifest = load_manifest(manifest_path)
     if phrase not in manifest["phrases"]:
@@ -373,6 +406,8 @@ def run_validation(
     if pred.ndim == 2 and pred.shape[1] == 2:
         pred = pred.sum(axis=1)
     pred = fade_out_tail(pred, manifest["sample_rate"], post_fade_ms)
+    if post_highpass_hz:
+        pred = highpass_filter(pred, manifest["sample_rate"], post_highpass_hz)
     if post_rms_normalize:
         target_rms = meta.get("rms_target")
         if target_rms is None:
@@ -419,6 +454,10 @@ def run_validation(
         tflite_pred = fade_out_tail(
             tflite_pred, manifest["sample_rate"], post_fade_ms
         )
+        if post_highpass_hz:
+            tflite_pred = highpass_filter(
+                tflite_pred, manifest["sample_rate"], post_highpass_hz
+            )
         if post_rms_normalize:
             target_rms = meta.get("rms_target")
             if target_rms is None:
@@ -441,14 +480,17 @@ def run_validation(
                 meta = json.load(handle)
             band_len = int(meta.get("length", 0))
             bits = int(meta.get("bits", 8))
+            base_channels = int(meta.get("base_channels", 2))
             if band_len > 0:
                 if bits == 4:
                     bytes_per_band = (band_len + 1) // 2
                 elif bits == 6:
                     bytes_per_band = (band_len * 6 + 7) // 8
+                elif bits == 16:
+                    bytes_per_band = band_len * 2
                 else:
                     bytes_per_band = band_len
-                base_bytes = bytes_per_band * 2
+                base_bytes = bytes_per_band * base_channels
         if base_bytes is None:
             try:
                 base_bytes = os.path.getsize(base_path)
@@ -526,6 +568,7 @@ def run_postulate(
             meta = json.load(handle)
         scales = meta.get("scales", {})
         band_len = int(meta.get("length", 0))
+        base_channels = int(meta.get("base_channels", 2))
         if band_len <= 0:
             return None
         raw = np.load(base_path)
@@ -539,16 +582,34 @@ def run_postulate(
             return None
         if bits == 4:
             q1 = unpack_int4(raw[idx, :, 0].astype(np.uint8), band_len)
-            q2 = unpack_int4(raw[idx, :, 1].astype(np.uint8), band_len)
+            q2 = (
+                unpack_int4(raw[idx, :, 1].astype(np.uint8), band_len)
+                if base_channels > 1
+                else None
+            )
         elif bits == 6:
             q1 = unpack_int6(raw[idx, :, 0].astype(np.uint8), band_len)
-            q2 = unpack_int6(raw[idx, :, 1].astype(np.uint8), band_len)
+            q2 = (
+                unpack_int6(raw[idx, :, 1].astype(np.uint8), band_len)
+                if base_channels > 1
+                else None
+            )
+        elif bits == 16:
+            q1 = raw[idx, :, 0].astype(np.int16)
+            q2 = raw[idx, :, 1].astype(np.int16) if base_channels > 1 else None
         else:
             q1 = raw[idx, :, 0].astype(np.int8).astype(np.int16)
-            q2 = raw[idx, :, 1].astype(np.int8).astype(np.int16)
+            q2 = raw[idx, :, 1].astype(np.int8).astype(np.int16) if base_channels > 1 else None
         base = np.zeros((band_len, 2), dtype=np.float32)
-        base[:, 0] = q1.astype(np.float32) * float(entry["scale_band1"])
-        base[:, 1] = q2.astype(np.float32) * float(entry["scale_band2"])
+        scale1 = float(entry.get("scale_band1", 1.0))
+        scale2 = float(entry.get("scale_band2", scale1))
+        if base_channels == 1:
+            base_avg = q1.astype(np.float32) * scale1
+            base[:, 0] = base_avg
+            base[:, 1] = base_avg
+        else:
+            base[:, 0] = q1.astype(np.float32) * scale1
+            base[:, 1] = q2.astype(np.float32) * scale2
         return base
 
     manifest = load_manifest(manifest_path)
@@ -710,14 +771,17 @@ def run_postulate(
                 meta = json.load(handle)
             band_len = int(meta.get("length", 0))
             bits = int(meta.get("bits", 8))
+            base_channels = int(meta.get("base_channels", 2))
             if band_len > 0:
                 if bits == 4:
                     bytes_per_band = (band_len + 1) // 2
                 elif bits == 6:
                     bytes_per_band = (band_len * 6 + 7) // 8
+                elif bits == 16:
+                    bytes_per_band = band_len * 2
                 else:
                     bytes_per_band = band_len
-                base_bytes = bytes_per_band * 2
+                base_bytes = bytes_per_band * base_channels
         if base_bytes is None:
             try:
                 base_bytes = os.path.getsize(base_path)
