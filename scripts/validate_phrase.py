@@ -260,6 +260,7 @@ def run_postulate(
     output_dir,
     vocab_dir=None,
     phonemes=None,
+    source="manifest",
     mode="full",
     post_fade_ms=20.0,
     post_rms_normalize=True,
@@ -268,8 +269,24 @@ def run_postulate(
     run_id = f"{phrase}_{int(time())}"
     run_dir = os.path.join(output_dir, run_id)
     os.makedirs(run_dir, exist_ok=True)
-    assets = generate_assets(phrase, manifest, phonemes=phonemes, output_dir=run_dir)
-    meta = dict(assets)
+    manifest_entry = manifest.get("phrases", {}).get(phrase)
+    if source == "manifest":
+        if not manifest_entry:
+            raise ValueError(f"word not found in manifest: {phrase}")
+        assets = dict(manifest_entry)
+        meta = dict(assets)
+    elif source == "mic":
+        if not manifest_entry:
+            raise ValueError(f"word not found in manifest: {phrase}")
+        if manifest_entry.get("source") != "mic":
+            raise ValueError(f"word source is not mic: {phrase}")
+        assets = dict(manifest_entry)
+        meta = dict(assets)
+    elif source == "tts":
+        assets = generate_assets(phrase, manifest, phonemes=phonemes, output_dir=run_dir)
+        meta = dict(assets)
+    else:
+        raise ValueError(f"unknown source: {source}")
     meta["phrase"] = phrase
 
     word_to_id = None
@@ -354,6 +371,7 @@ def run_postulate(
         "phrase": phrase,
         "mode": mode,
         "word_known": word_known,
+        "source": source,
         "target_path": target_path,
         "keras_path": pred_path,
         "keras_stats": stats,

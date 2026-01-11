@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import base64
 import json
 import os
 import sys
@@ -10,7 +11,7 @@ from subprocess import Popen
 from time import time
 
 from validate_phrase import run_validation, run_postulate
-from add_word import add_word
+from add_word import add_word, upsert_word_from_wav
 
 
 def read_json(path):
@@ -277,11 +278,37 @@ def flush_cache():
         "rate": 180,
         "trim_threshold": 0.02,
         "hint_stride": 4,
+        "mic_filter": {
+            "enabled": True,
+            "highpass_hz": 90,
+            "lowpass_hz": 8000,
+            "denoise_nf": -25,
+        },
         "phrases": {},
     }
     with open(manifest_path, "w", encoding="ascii") as handle:
         json.dump(empty_manifest, handle, indent=2, sort_keys=True)
     return removed
+
+
+def read_manifest():
+    if not os.path.exists("data/manifest.json"):
+        return {}
+    return read_json("data/manifest.json")
+
+
+def mic_filter_config(manifest):
+    settings = manifest.get("mic_filter", {}) if manifest else {}
+    enabled = settings.get("enabled", True)
+    highpass = settings.get("highpass_hz", 90)
+    lowpass = settings.get("lowpass_hz", 8000)
+    denoise = settings.get("denoise_nf", -25)
+    return {
+        "enabled": enabled,
+        "highpass": highpass,
+        "lowpass": lowpass,
+        "denoise": denoise,
+    }
 
 
 ALLOWED_FILE_PREFIXES = [
@@ -437,6 +464,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             mode = payload.get("mode", "full")
             post_fade_ms = float(payload.get("post_fade_ms", 20.0))
             post_rms = bool(payload.get("post_rms", True))
+            source = payload.get("source", "manifest")
             if not word:
                 return self._send_json({"error": "missing word"}, code=400)
             models = list_models("artifacts/reconstruct")
@@ -453,6 +481,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     "artifacts/postulate",
                     vocab_dir=model["dir"],
                     phonemes=phonemes,
+                    source=source,
                     mode=mode,
                     post_fade_ms=post_fade_ms,
                     post_rms_normalize=post_rms,
@@ -474,6 +503,60 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             if result.get("error"):
                 return self._send_json(result, code=404)
             return self._send_json(result, code=201)
+        if parsed.path == "/api/upload":
+            length = int(self.headers.get("Content-Length", "0"))
+            raw = self.rfile.read(length)
+            try:
+                payload = json.loads(raw.decode("utf-8"))
+            except json.JSONDecodeError:
+                return self._send_json({"error": "invalid json"}, code=400)
+            word = payload.get("word", "").strip().lower()
+            phonemes = payload.get("phonemes") or None
+            audio_b64 = payload.get("audio_base64")
+            mime_type = payload.get("mime_type", "audio/webm")
+            if not word:
+                return self._send_json({"error": "missing word"}, code=400)
+            if not audio_b64:
+                return self._send_json({"error": "missing audio"}, code=400)
+            try:
+                audio_bytes = base64.b64decode(audio_b64)
+            except Exception:
+                return self._send_json({"error": "invalid audio"}, code=400)
+            manifest = read_manifest()
+            filter_cfg = mic_filter_config(manifest)
+            uploads_dir = os.path.join("artifacts", "mic_uploads")
+            ensure_dir(uploads_dir)
+            stamp = int(time())
+            ext = "webm" if "webm" in mime_type else "wav"
+            raw_path = os.path.join(uploads_dir, f"{word}_{stamp}.{ext}")
+            with open(raw_path, "wb") as handle:
+                handle.write(audio_bytes)
+            wav_path = os.path.join(uploads_dir, f"{word}_{stamp}_24k.wav")
+            cmd = ["ffmpeg", "-y", "-i", raw_path]
+            if filter_cfg["enabled"]:
+                filters = [
+                    f"highpass=f={filter_cfg['highpass']}",
+                    f"lowpass=f={filter_cfg['lowpass']}",
+                    f"afftdn=nf={filter_cfg['denoise']}",
+                ]
+                cmd += ["-af", ",".join(filters)]
+            cmd += ["-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le", wav_path]
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            if result.returncode != 0:
+                return self._send_json(
+                    {"error": "ffmpeg failed", "details": result.stderr}, code=500
+                )
+            try:
+                assets = upsert_word_from_wav(
+                    "data/manifest.json",
+                    word,
+                    wav_path,
+                    phonemes=phonemes,
+                    output_dir="data",
+                )
+            except Exception as exc:
+                return self._send_json({"error": str(exc)}, code=500)
+            return self._send_json({"word": word, "assets": assets}, code=201)
         return self._send_json({"error": "not found"}, code=404)
 
     def _send_json(self, payload, code=200):

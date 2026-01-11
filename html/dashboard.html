@@ -147,6 +147,55 @@
             <button id="addWordBtn">Add word</button>
           </div>
           <div class="status" id="addWordStatus"></div>
+          <div class="row" style="margin-top: 16px;">
+            <label for="micWord">Mic word</label>
+            <select id="micWord"></select>
+          </div>
+          <div class="row">
+            <button id="micRecordBtn">Record 1s</button>
+          </div>
+          <div class="status" id="micStatus"></div>
+        </section>
+        <section class="panel">
+          <h2>Training</h2>
+          <div class="row">
+            <label for="trainPhrases">Phrases</label>
+            <select id="trainPhrases" multiple></select>
+          </div>
+          <div class="row">
+            <button id="selectAllWords">Select all</button>
+          </div>
+          <div class="row">
+            <label for="trainEpochs">Epochs</label>
+            <select id="trainEpochs">
+              <option value="100">100</option>
+              <option value="500">500</option>
+              <option value="1000">1000</option>
+            </select>
+          </div>
+          <div class="row">
+            <label for="trainHintScale">Hint scale</label>
+            <select id="trainHintScale">
+              <option value="1.0">1.0</option>
+              <option value="0.5">0.5</option>
+              <option value="0.2">0.2</option>
+              <option value="0.1">0.1</option>
+              <option value="0.0">0.0</option>
+            </select>
+          </div>
+          <div class="row">
+            <label for="disableHints">Disable hints</label>
+            <input id="disableHints" type="checkbox" />
+          </div>
+          <div class="row">
+            <label for="trainRunId">Run ID</label>
+            <input id="trainRunId" type="text" placeholder="run_1000e" />
+          </div>
+          <div class="row">
+            <button id="trainBtn">Start training</button>
+          </div>
+          <div class="status" id="trainStatus">Idle.</div>
+          <div class="status" id="trainLog"></div>
         </section>
         <section class="panel">
           <h2>Models</h2>
@@ -215,6 +264,14 @@
             </select>
           </div>
           <div class="row">
+            <label for="postulateSource">Source</label>
+            <select id="postulateSource">
+              <option value="manifest">manifest</option>
+              <option value="mic">mic</option>
+              <option value="tts">tts</option>
+            </select>
+          </div>
+          <div class="row">
             <label for="postulateCleanup">Post cleanup</label>
             <input id="postulateCleanup" type="checkbox" checked />
           </div>
@@ -228,47 +285,6 @@
           <div class="status" id="postulateStatus">Idle.</div>
           <div id="postulateMetrics"></div>
           <div id="postulateAudio"></div>
-        </section>
-        <section class="panel">
-          <h2>Training</h2>
-          <div class="row">
-            <label for="trainPhrases">Phrases</label>
-            <select id="trainPhrases" multiple></select>
-          </div>
-          <div class="row">
-            <button id="selectAllWords">Select all</button>
-          </div>
-          <div class="row">
-            <label for="trainEpochs">Epochs</label>
-            <select id="trainEpochs">
-              <option value="100">100</option>
-              <option value="500">500</option>
-              <option value="1000">1000</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="trainHintScale">Hint scale</label>
-            <select id="trainHintScale">
-              <option value="1.0">1.0</option>
-              <option value="0.5">0.5</option>
-              <option value="0.2">0.2</option>
-              <option value="0.1">0.1</option>
-              <option value="0.0">0.0</option>
-            </select>
-          </div>
-          <div class="row">
-            <label for="disableHints">Disable hints</label>
-            <input id="disableHints" type="checkbox" />
-          </div>
-          <div class="row">
-            <label for="trainRunId">Run ID</label>
-            <input id="trainRunId" type="text" placeholder="run_1000e" />
-          </div>
-          <div class="row">
-            <button id="trainBtn">Start training</button>
-          </div>
-          <div class="status" id="trainStatus">Idle.</div>
-          <div class="status" id="trainLog"></div>
         </section>
         <section class="panel">
           <h2>Maintenance</h2>
@@ -317,6 +333,9 @@
       const newPhonemes = document.getElementById("newPhonemes");
       const addWordBtn = document.getElementById("addWordBtn");
       const addWordStatus = document.getElementById("addWordStatus");
+      const micWord = document.getElementById("micWord");
+      const micRecordBtn = document.getElementById("micRecordBtn");
+      const micStatus = document.getElementById("micStatus");
       const trainPhrases = document.getElementById("trainPhrases");
       const trainEpochs = document.getElementById("trainEpochs");
       const trainRunId = document.getElementById("trainRunId");
@@ -340,6 +359,7 @@
       const postulatePhonemes = document.getElementById("postulatePhonemes");
       const postulateModel = document.getElementById("postulateModel");
       const postulateMode = document.getElementById("postulateMode");
+      const postulateSource = document.getElementById("postulateSource");
       const postulateCleanup = document.getElementById("postulateCleanup");
       const postulateRms = document.getElementById("postulateRms");
       const postulateBtn = document.getElementById("postulateBtn");
@@ -352,6 +372,8 @@
       let trainPoll = null;
       let activeJobId = null;
       let runIdAuto = true;
+      let micStream = null;
+      const recordDurationMs = 1200;
 
       async function loadManifest() {
         const res = await fetch("/api/manifest");
@@ -361,6 +383,7 @@
         assetsList.textContent = Object.keys(data.phrases).join(", ");
         phraseSelect.innerHTML = "";
         trainPhrases.innerHTML = "";
+        micWord.innerHTML = "";
         Object.keys(data.phrases).forEach((phrase) => {
           const option = document.createElement("option");
           option.value = phrase;
@@ -370,6 +393,10 @@
           trainOption.value = phrase;
           trainOption.textContent = phrase;
           trainPhrases.appendChild(trainOption);
+          const micOption = document.createElement("option");
+          micOption.value = phrase;
+          micOption.textContent = phrase;
+          micWord.appendChild(micOption);
         });
         updateRunId();
       }
@@ -533,6 +560,7 @@
         const phonemes = phonemeText ? phonemeText.split(/\s+/) : null;
         const modelId = postulateModel.value;
         const mode = postulateMode.value;
+        const source = postulateSource.value;
         const postFadeMs = postulateCleanup.checked ? 20.0 : 0.0;
         const postRms = postulateRms.checked;
         if (!word) {
@@ -547,6 +575,7 @@
             phonemes,
             model_id: modelId,
             mode,
+            source,
             post_fade_ms: postFadeMs,
             post_rms: postRms
           })
@@ -711,9 +740,72 @@
         await loadModels();
       }
 
+      async function startMicRecord() {
+        const word = micWord.value;
+        if (!word) {
+          micStatus.textContent = "Select a word.";
+          return;
+        }
+        micStatus.textContent = "Requesting mic...";
+        micRecordBtn.disabled = true;
+        try {
+          if (!micStream) {
+            micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          }
+          const options = {};
+          if (MediaRecorder.isTypeSupported("audio/webm")) {
+            options.mimeType = "audio/webm";
+          }
+          const recorder = new MediaRecorder(micStream, options);
+          const chunks = [];
+          recorder.ondataavailable = (event) => {
+            if (event.data.size > 0) {
+              chunks.push(event.data);
+            }
+          };
+          recorder.onstop = async () => {
+            micStatus.textContent = "Processing...";
+            const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+            const reader = new FileReader();
+            reader.onloadend = async () => {
+              const result = reader.result;
+              const base64 = result.split(",")[1];
+              const res = await fetch("/api/upload", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  word,
+                  audio_base64: base64,
+                  mime_type: blob.type || "audio/webm"
+                })
+              });
+              const data = await res.json();
+              if (data.error) {
+                micStatus.textContent = data.error;
+              } else {
+                micStatus.textContent = `Recorded: ${word}`;
+                await loadManifest();
+                await loadAssets();
+              }
+              micRecordBtn.disabled = false;
+            };
+            reader.readAsDataURL(blob);
+          };
+          recorder.start();
+          micStatus.textContent = "Recording...";
+          setTimeout(() => {
+            recorder.stop();
+          }, recordDurationMs);
+        } catch (err) {
+          micStatus.textContent = "Mic error.";
+          micRecordBtn.disabled = false;
+        }
+      }
+
       runBtn.addEventListener("click", runValidation);
       postulateBtn.addEventListener("click", runPostulate);
       addWordBtn.addEventListener("click", addWord);
+      micRecordBtn.addEventListener("click", startMicRecord);
       selectAllWords.addEventListener("click", () => {
         Array.from(trainPhrases.options).forEach((option) => {
           option.selected = true;

@@ -145,7 +145,18 @@ def generate_phonemes(word):
     return phones[0].split()
 
 
-def generate_assets(word, manifest, phonemes=None, output_dir="data"):
+def process_pcm16(pcm16, sample_rate, target_seconds, trim_threshold, tail_fade_ms):
+    x_float = pcm16.astype(np.float32) / 32768.0
+    x_float, peak = peak_normalize(x_float)
+    x_float = trim_by_threshold(x_float, trim_threshold)
+    target_len = int(round(sample_rate * target_seconds))
+    x_float = center_to_length(x_float, target_len)
+    x_float = fade_out_tail(x_float, sample_rate, tail_fade_ms)
+    rms_target = rms_level(x_float)
+    return x_float, peak, rms_target
+
+
+def generate_assets(word, manifest, phonemes=None, output_dir="data", source="tts"):
     voice = manifest.get("voice", "Samantha")
     rate = manifest.get("rate", 180)
     sample_rate = manifest.get("sample_rate", 24000)
@@ -167,13 +178,9 @@ def generate_assets(word, manifest, phonemes=None, output_dir="data"):
     if sr != sample_rate:
         raise ValueError(f"expected {sample_rate} Hz, got {sr} Hz")
 
-    x_float = pcm16.astype(np.float32) / 32768.0
-    x_float, peak = peak_normalize(x_float)
-    x_float = trim_by_threshold(x_float, trim_threshold)
-    target_len = int(round(sample_rate * target_seconds))
-    x_float = center_to_length(x_float, target_len)
-    x_float = fade_out_tail(x_float, sample_rate, tail_fade_ms)
-    rms_target = rms_level(x_float)
+    x_float, peak, rms_target = process_pcm16(
+        pcm16, sample_rate, target_seconds, trim_threshold, tail_fade_ms
+    )
 
     target_npy = os.path.join(targets_dir, f"{word}.npy")
     np.save(target_npy, x_float.astype(np.float32))
@@ -214,6 +221,80 @@ def generate_assets(word, manifest, phonemes=None, output_dir="data"):
         "hints_scale": hint_scales,
         "peak_before_norm": peak,
         "rms_target": rms_target,
+        "source": source,
+    }
+
+
+def generate_assets_from_wav(
+    word, manifest, wav_path, phonemes=None, output_dir="data", source="mic"
+):
+    sample_rate = manifest.get("sample_rate", 24000)
+    target_seconds = manifest.get("target_seconds", 1.0)
+    trim_threshold = manifest.get("trim_threshold", 0.02)
+    tail_fade_ms = float(manifest.get("tail_fade_ms", 20.0))
+    hint_stride = manifest.get("hint_stride", 4)
+
+    raw_dir = os.path.join(output_dir, "raw")
+    targets_dir = os.path.join(output_dir, "targets")
+    derived_dir = os.path.join(output_dir, "derived")
+    hints_dir = os.path.join(output_dir, "hints")
+    phonemes_dir = os.path.join(output_dir, "phonemes")
+    for path in [raw_dir, targets_dir, derived_dir, hints_dir, phonemes_dir]:
+        os.makedirs(path, exist_ok=True)
+
+    raw_copy = os.path.join(raw_dir, f"{word}_mic.wav")
+    if os.path.abspath(wav_path) != os.path.abspath(raw_copy):
+        with open(wav_path, "rb") as src, open(raw_copy, "wb") as dst:
+            dst.write(src.read())
+
+    sr, pcm16 = read_pcm16_mono(raw_copy)
+    if sr != sample_rate:
+        raise ValueError(f"expected {sample_rate} Hz, got {sr} Hz")
+
+    x_float, peak, rms_target = process_pcm16(
+        pcm16, sample_rate, target_seconds, trim_threshold, tail_fade_ms
+    )
+
+    target_npy = os.path.join(targets_dir, f"{word}.npy")
+    np.save(target_npy, x_float.astype(np.float32))
+
+    target_wav = os.path.join(targets_dir, f"{word}.wav")
+    target_pcm16 = np.clip(np.round(x_float * 32767.0), -32768, 32767).astype(
+        np.int16
+    )
+    write_pcm16_mono(target_wav, sample_rate, target_pcm16)
+
+    derived_int16 = derive_2x_int16(x_float)
+    derived_path = os.path.join(derived_dir, f"{word}_int16.npy")
+    np.save(derived_path, derived_int16)
+
+    hints = compute_hints(x_float, hint_stride)
+    hint_paths = {}
+    hint_scales = {}
+    for name, arr in hints.items():
+        quant, scale = quantize_int16(arr.astype(np.float32))
+        path = os.path.join(hints_dir, f"{word}_{name}_int16.npy")
+        np.save(path, quant)
+        hint_paths[name] = path
+        hint_scales[name] = scale
+
+    if phonemes is None:
+        phonemes = generate_phonemes(word)
+    phoneme_path = os.path.join(phonemes_dir, f"{word}.txt")
+    with open(phoneme_path, "w", encoding="ascii") as handle:
+        handle.write(" ".join(phonemes) + "\n")
+
+    return {
+        "target_npy": target_npy,
+        "target_wav": target_wav,
+        "derived_int16_npy": derived_path,
+        "phonemes": phonemes,
+        "phonemes_path": phoneme_path,
+        "hints_int16_npy": hint_paths,
+        "hints_scale": hint_scales,
+        "peak_before_norm": peak,
+        "rms_target": rms_target,
+        "source": source,
     }
 
 
@@ -233,6 +314,12 @@ def add_word(
             "trim_threshold": 0.02,
             "hint_stride": 4,
             "tail_fade_ms": 20.0,
+            "mic_filter": {
+                "enabled": True,
+                "highpass_hz": 90,
+                "lowpass_hz": 8000,
+                "denoise_nf": -25,
+            },
             "phrases": {},
         }
         with open(manifest_path, "w", encoding="ascii") as handle:
@@ -245,6 +332,48 @@ def add_word(
         raise ValueError(f"word already exists: {word}")
 
     assets = generate_assets(word, manifest, phonemes=phonemes, output_dir=output_dir)
+    manifest["phrases"][word] = assets
+
+    with open(manifest_path, "w", encoding="ascii") as handle:
+        json.dump(manifest, handle, indent=2, sort_keys=True)
+
+    return assets
+
+
+def upsert_word_from_wav(
+    manifest_path,
+    word,
+    wav_path,
+    phonemes=None,
+    output_dir="data",
+):
+    if not os.path.exists(manifest_path):
+        os.makedirs(os.path.dirname(manifest_path), exist_ok=True)
+        empty_manifest = {
+            "sample_rate": 24000,
+            "target_seconds": 1.0,
+            "voice": "Samantha",
+            "rate": 180,
+            "trim_threshold": 0.02,
+            "hint_stride": 4,
+            "tail_fade_ms": 20.0,
+            "mic_filter": {
+                "enabled": True,
+                "highpass_hz": 90,
+                "lowpass_hz": 8000,
+                "denoise_nf": -25,
+            },
+            "phrases": {},
+        }
+        with open(manifest_path, "w", encoding="ascii") as handle:
+            json.dump(empty_manifest, handle, indent=2, sort_keys=True)
+
+    with open(manifest_path, "r", encoding="ascii") as handle:
+        manifest = json.load(handle)
+
+    assets = generate_assets_from_wav(
+        word, manifest, wav_path, phonemes=phonemes, output_dir=output_dir
+    )
     manifest["phrases"][word] = assets
 
     with open(manifest_path, "w", encoding="ascii") as handle:
