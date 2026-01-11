@@ -1,0 +1,588 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Band Decomposition Viewer</title>
+    <style>
+      :root {
+        --bg: #f2efe6;
+        --panel: #fffdf6;
+        --ink: #1d1b16;
+        --muted: #5f584f;
+        --accent: #9c5a2a;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font-family: "IBM Plex Serif", "Georgia", serif;
+        color: var(--ink);
+        background: radial-gradient(circle at top, #f8f2e6, var(--bg));
+      }
+      main {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 32px 24px 60px;
+      }
+      h1 {
+        margin: 0 0 18px;
+        font-size: clamp(2rem, 2.4vw + 1.2rem, 3rem);
+      }
+      h2 {
+        margin: 0 0 12px;
+        font-size: 1.2rem;
+      }
+      .panel {
+        background: var(--panel);
+        border-radius: 18px;
+        padding: 20px;
+        box-shadow: 0 12px 24px rgba(0, 0, 0, 0.12);
+        margin-bottom: 18px;
+      }
+      .row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+      }
+      label {
+        font-size: 0.85rem;
+        text-transform: uppercase;
+        letter-spacing: 0.12em;
+        color: var(--muted);
+      }
+      select, button {
+        padding: 10px 14px;
+        border-radius: 10px;
+        border: 1px solid #d7cfc1;
+        font-size: 0.95rem;
+      }
+      button {
+        border: none;
+        background: var(--accent);
+        color: #fff;
+        cursor: pointer;
+      }
+      canvas {
+        width: 100%;
+        height: 140px;
+        background: #f9f4ea;
+        border-radius: 10px;
+      }
+      .status {
+        color: var(--muted);
+        min-height: 1.4em;
+      }
+      .metric {
+        font-family: "SF Mono", "Menlo", monospace;
+        font-size: 0.9rem;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+        gap: 16px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Band Decomposition Viewer</h1>
+      <div class="panel">
+        <div class="row">
+          <label for="wordSelect">Word</label>
+          <select id="wordSelect"></select>
+          <label for="modeSelect">Mode</label>
+          <select id="modeSelect">
+            <option value="quant">quantized</option>
+            <option value="lossless">lossless</option>
+            <option value="center-delta">center-delta</option>
+            <option value="delta-quant">delta-quant</option>
+          </select>
+          <label for="bandPreset">Bands</label>
+          <select id="bandPreset">
+            <option value="speech">speech</option>
+            <option value="harmonic">24k-aligned</option>
+          </select>
+          <button id="analyzeBtn">Analyze</button>
+        </div>
+        <div class="status" id="status">Idle.</div>
+      </div>
+
+      <div class="panel">
+        <h2>Full Wave (24k)</h2>
+        <canvas id="fullCanvas" width="1000" height="140"></canvas>
+        <div class="metric" id="fullStats"></div>
+        <div class="row" style="margin-top: 12px;">
+          <button id="playOriginalBtn">Play original</button>
+          <audio id="originalAudio" controls></audio>
+        </div>
+        <div class="row" style="margin-top: 12px;">
+          <button id="playRecomposeBtn">Play recomposed</button>
+          <audio id="recomposedAudio" controls></audio>
+        </div>
+      </div>
+
+      <div class="grid">
+        <div class="panel">
+          <h2>Band 1: 0–300 Hz</h2>
+          <canvas id="band1Canvas" width="1000" height="140"></canvas>
+          <div class="metric" id="band1Stats"></div>
+        </div>
+        <div class="panel">
+          <h2>Band 2: 300–3400 Hz</h2>
+          <canvas id="band2Canvas" width="1000" height="140"></canvas>
+          <div class="metric" id="band2Stats"></div>
+        </div>
+        <div class="panel">
+          <h2>Band 3: 3400–8000 Hz</h2>
+          <canvas id="band3Canvas" width="1000" height="140"></canvas>
+          <div class="metric" id="band3Stats"></div>
+        </div>
+        <div class="panel">
+          <h2>Band 4: 8000–12000 Hz</h2>
+          <canvas id="band4Canvas" width="1000" height="140"></canvas>
+          <div class="metric" id="band4Stats"></div>
+        </div>
+      </div>
+    </main>
+
+    <script>
+      const wordSelect = document.getElementById("wordSelect");
+      const analyzeBtn = document.getElementById("analyzeBtn");
+      const modeSelect = document.getElementById("modeSelect");
+      const bandPreset = document.getElementById("bandPreset");
+      const statusEl = document.getElementById("status");
+      const fullCanvas = document.getElementById("fullCanvas");
+      const fullStats = document.getElementById("fullStats");
+      const playOriginalBtn = document.getElementById("playOriginalBtn");
+      const originalAudio = document.getElementById("originalAudio");
+      const bandCanvases = [
+        document.getElementById("band1Canvas"),
+        document.getElementById("band2Canvas"),
+        document.getElementById("band3Canvas"),
+        document.getElementById("band4Canvas")
+      ];
+      const bandStats = [
+        document.getElementById("band1Stats"),
+        document.getElementById("band2Stats"),
+        document.getElementById("band3Stats"),
+        document.getElementById("band4Stats")
+      ];
+      const playRecomposeBtn = document.getElementById("playRecomposeBtn");
+      const recomposedAudio = document.getElementById("recomposedAudio");
+      let lastOriginalUrl = null;
+      let lastRecomposedUrl = null;
+
+      const bandPresets = {
+        speech: [
+          { name: "0-300", low: 0, high: 300, downsample: 32 },
+          { name: "300-3400", low: 300, high: 3400, downsample: 4 },
+          { name: "3400-8000", low: 3400, high: 8000, downsample: 2 },
+          { name: "8000-12000", low: 8000, high: 12000, downsample: 1 }
+        ],
+        harmonic: [
+          { name: "0-240", low: 0, high: 240, downsample: 40 },
+          { name: "240-3000", low: 240, high: 3000, downsample: 8 },
+          { name: "3000-6000", low: 3000, high: 6000, downsample: 4 },
+          { name: "6000-12000", low: 6000, high: 12000, downsample: 2 }
+        ]
+      };
+
+      function drawWave(canvas, data, color = "#9c5a2a") {
+        const ctx = canvas.getContext("2d");
+        const width = canvas.width;
+        const height = canvas.height;
+        ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = "#f9f4ea";
+        ctx.fillRect(0, 0, width, height);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+
+        const step = Math.max(1, Math.floor(data.length / width));
+        const mid = height / 2;
+        ctx.beginPath();
+        for (let x = 0; x < width; x++) {
+          const start = x * step;
+          let min = 1;
+          let max = -1;
+          for (let i = 0; i < step && start + i < data.length; i++) {
+            const v = data[start + i];
+            if (v < min) min = v;
+            if (v > max) max = v;
+          }
+          ctx.moveTo(x, mid + min * mid);
+          ctx.lineTo(x, mid + max * mid);
+        }
+        ctx.stroke();
+      }
+
+      function quantizeInt8(data) {
+        let peak = 0;
+        for (let i = 0; i < data.length; i++) {
+          const v = Math.abs(data[i]);
+          if (v > peak) peak = v;
+        }
+        const scale = peak > 0 ? peak / 127 : 1.0;
+        const quant = new Int8Array(data.length);
+        for (let i = 0; i < data.length; i++) {
+          quant[i] = Math.max(-128, Math.min(127, Math.round(data[i] / scale)));
+        }
+        return { quant, scale };
+      }
+
+      function summarizeFloat(data, uniquePrecision = 1000) {
+        let min = Infinity;
+        let max = -Infinity;
+        let sum = 0;
+        let sumSq = 0;
+        const uniques = new Set();
+        for (let i = 0; i < data.length; i++) {
+          const v = data[i];
+          if (v < min) min = v;
+          if (v > max) max = v;
+          sum += v;
+          sumSq += v * v;
+          uniques.add(Math.round(v * uniquePrecision));
+        }
+        const mean = sum / data.length;
+        const variance = sumSq / data.length - mean * mean;
+        const std = Math.sqrt(Math.max(0, variance));
+        return {
+          min,
+          max,
+          mean,
+          std,
+          uniqueCount: uniques.size
+        };
+      }
+
+      function summarizeInt8(int8) {
+        const uniques = new Set();
+        let min = 127;
+        let max = -128;
+        let sum = 0;
+        let sumSq = 0;
+        for (let i = 0; i < int8.length; i++) {
+          const v = int8[i];
+          if (v < min) min = v;
+          if (v > max) max = v;
+          sum += v;
+          sumSq += v * v;
+          uniques.add(v);
+        }
+        const mean = sum / int8.length;
+        const variance = sumSq / int8.length - mean * mean;
+        const std = Math.sqrt(Math.max(0, variance));
+        return {
+          min,
+          max,
+          mean,
+          std,
+          uniqueCount: uniques.size
+        };
+      }
+
+      function summarizeDelta(data) {
+        if (data.length === 0) {
+          return { min: 0, max: 0, mean: 0, std: 0, uniqueCount: 0 };
+        }
+        const delta = new Float32Array(data.length - 1);
+        for (let i = 1; i < data.length; i++) {
+          delta[i - 1] = data[i] - data[i - 1];
+        }
+        return summarizeFloat(delta);
+      }
+
+      function buildHistogram(values) {
+        const map = new Map();
+        for (let i = 0; i < values.length; i++) {
+          const v = values[i];
+          map.set(v, (map.get(v) || 0) + 1);
+        }
+        return map;
+      }
+
+      function entropyFromHistogram(hist, total) {
+        let h = 0;
+        hist.forEach((count) => {
+          const p = count / total;
+          h -= p * Math.log2(p);
+        });
+        return h;
+      }
+
+      function quantizeDeltaInt8(delta) {
+        let peak = 0;
+        for (let i = 0; i < delta.length; i++) {
+          const v = Math.abs(delta[i]);
+          if (v > peak) peak = v;
+        }
+        const scale = peak > 0 ? peak / 127 : 1.0;
+        const quant = new Int8Array(delta.length);
+        for (let i = 0; i < delta.length; i++) {
+          quant[i] = Math.max(-128, Math.min(127, Math.round(delta[i] / scale)));
+        }
+        return { quant, scale };
+      }
+
+      function downsample(data, factor) {
+        if (factor <= 1) {
+          return data;
+        }
+        const outLen = Math.floor(data.length / factor);
+        const out = new Float32Array(outLen);
+        for (let i = 0; i < outLen; i++) {
+          let sum = 0;
+          const start = i * factor;
+          for (let j = 0; j < factor; j++) {
+            sum += data[start + j];
+          }
+          out[i] = sum / factor;
+        }
+        return out;
+      }
+
+      async function renderBand(sourceBuffer, sampleRate, band) {
+        const offline = new OfflineAudioContext(1, sourceBuffer.length, sampleRate);
+        const src = offline.createBufferSource();
+        src.buffer = sourceBuffer;
+
+        let node = src;
+        if (band.low > 0) {
+          const highpass = offline.createBiquadFilter();
+          highpass.type = "highpass";
+          highpass.frequency.value = band.low;
+          node.connect(highpass);
+          node = highpass;
+        }
+        if (band.high > 0 && band.high < sampleRate / 2) {
+          const lowpass = offline.createBiquadFilter();
+          lowpass.type = "lowpass";
+          lowpass.frequency.value = band.high;
+          node.connect(lowpass);
+          node = lowpass;
+        }
+
+        node.connect(offline.destination);
+        src.start(0);
+        const rendered = await offline.startRendering();
+        return rendered.getChannelData(0);
+      }
+
+      async function loadManifest() {
+        const res = await fetch("/api/manifest");
+        const data = await res.json();
+        wordSelect.innerHTML = "";
+        Object.keys(data.phrases).forEach((phrase) => {
+          const option = document.createElement("option");
+          option.value = phrase;
+          option.textContent = phrase;
+          wordSelect.appendChild(option);
+        });
+      }
+
+      async function analyzeWord() {
+        const word = wordSelect.value;
+        const mode = modeSelect.value;
+        const preset = bandPreset.value;
+        const activeBands = bandPresets[preset] || bandPresets.speech;
+        if (!word) {
+          statusEl.textContent = "Select a word.";
+          return;
+        }
+        statusEl.textContent = "Loading...";
+        const manifestRes = await fetch("/api/manifest");
+        const manifest = await manifestRes.json();
+        const meta = manifest.phrases[word];
+        if (!meta || !meta.target_wav) {
+          statusEl.textContent = "Missing target wav.";
+          return;
+        }
+        const wavUrl = `/api/file?path=${encodeURIComponent(meta.target_wav)}`;
+        const wavRes = await fetch(wavUrl);
+        const buffer = await wavRes.arrayBuffer();
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const decoded = await audioCtx.decodeAudioData(buffer);
+        const data = decoded.getChannelData(0);
+        statusEl.textContent = `Loaded ${word}`;
+
+        drawWave(fullCanvas, data);
+        fullStats.textContent = `samples: ${data.length} | bytes: ${data.length * 4}`;
+        originalAudio.src = wavUrl;
+
+        const recomposed = new Float32Array(data.length);
+        let totalCompressedBytes = 0;
+        for (let i = 0; i < activeBands.length; i++) {
+          const band = activeBands[i];
+          const panelTitle = bandCanvases[i].parentElement.querySelector("h2");
+          if (panelTitle) {
+            panelTitle.textContent = `Band ${i + 1}: ${band.name} Hz`;
+          }
+          const bandData = await renderBand(decoded, decoded.sampleRate, band);
+          if (mode === "center-delta" || mode === "delta-quant") {
+            const center = Math.floor(bandData.length / 2);
+            const left = bandData.slice(0, center + 1);
+            const right = bandData.slice(center);
+            const leftDelta = new Float32Array(left.length - 1);
+            const rightDelta = new Float32Array(right.length - 1);
+            for (let j = 1; j < left.length; j++) {
+              leftDelta[j - 1] = left[j] - left[j - 1];
+            }
+            for (let j = 1; j < right.length; j++) {
+              rightDelta[j - 1] = right[j] - right[j - 1];
+            }
+            const leftStats = summarizeFloat(leftDelta);
+            const rightStats = summarizeFloat(rightDelta);
+            const leftHist = buildHistogram(
+              Array.from(leftDelta, (v) => Math.round(v * 1000))
+            );
+            const rightHist = buildHistogram(
+              Array.from(rightDelta, (v) => Math.round(v * 1000))
+            );
+            const leftEntropy = entropyFromHistogram(leftHist, leftDelta.length);
+            const rightEntropy = entropyFromHistogram(rightHist, rightDelta.length);
+            let deltaBytes = (leftDelta.length + rightDelta.length) * 4 + 4;
+            const compressedBits =
+              leftEntropy * leftDelta.length + rightEntropy * rightDelta.length;
+            const compressedBytes = Math.ceil(compressedBits / 8) + 4;
+            totalCompressedBytes += compressedBytes;
+
+            if (mode === "delta-quant") {
+              const leftQuant = quantizeDeltaInt8(leftDelta);
+              const rightQuant = quantizeDeltaInt8(rightDelta);
+              deltaBytes = leftQuant.quant.length + rightQuant.quant.length + 4;
+              const leftRecon = new Float32Array(left.length);
+              const rightRecon = new Float32Array(right.length);
+              leftRecon[0] = left[0];
+              for (let j = 1; j < left.length; j++) {
+                leftRecon[j] = leftRecon[j - 1] + leftQuant.quant[j - 1] * leftQuant.scale;
+              }
+              rightRecon[0] = right[0];
+              for (let j = 1; j < right.length; j++) {
+                rightRecon[j] = rightRecon[j - 1] + rightQuant.quant[j - 1] * rightQuant.scale;
+              }
+              for (let j = 0; j < leftRecon.length; j++) {
+                recomposed[j] += leftRecon[j];
+              }
+              for (let j = 1; j < rightRecon.length; j++) {
+                const idx = center + j;
+                if (idx < recomposed.length) {
+                  recomposed[idx] += rightRecon[j];
+                }
+              }
+              drawWave(bandCanvases[i], bandData, "#3b5a3f");
+              bandStats[i].textContent =
+                `len: ${bandData.length} | anchor: ${bandData[center].toFixed(4)} | ` +
+                `LΔ H: ${leftEntropy.toFixed(2)}b RΔ H: ${rightEntropy.toFixed(2)}b | ` +
+                `bytes est: ${deltaBytes} | bytes comp: ${compressedBytes}`;
+            } else {
+              for (let j = 0; j < bandData.length; j++) {
+                recomposed[j] += bandData[j];
+              }
+              drawWave(bandCanvases[i], bandData, "#3b5a3f");
+              bandStats[i].textContent =
+                `len: ${bandData.length} | anchor: ${bandData[center].toFixed(4)} | ` +
+                `LΔ uniq(~1e-3): ${leftStats.uniqueCount} std: ${leftStats.std.toFixed(4)} | ` +
+                `RΔ uniq(~1e-3): ${rightStats.uniqueCount} std: ${rightStats.std.toFixed(4)} | ` +
+                `LΔ H: ${leftEntropy.toFixed(2)}b RΔ H: ${rightEntropy.toFixed(2)}b | ` +
+                `bytes comp: ${compressedBytes}`;
+            }
+          } else if (mode === "lossless") {
+          for (let j = 0; j < bandData.length; j++) {
+            recomposed[j] += bandData[j];
+          }
+          drawWave(bandCanvases[i], bandData, "#3b5a3f");
+            const stats = summarizeFloat(bandData);
+            bandStats[i].textContent =
+              `len: ${bandData.length} | bytes: ${bandData.length * 4} | ` +
+              `min: ${stats.min.toFixed(4)} max: ${stats.max.toFixed(4)} ` +
+              `mean: ${stats.mean.toFixed(4)} std: ${stats.std.toFixed(4)} ` +
+              `uniq(~1e-3): ${stats.uniqueCount}`;
+          } else {
+            const down = downsample(bandData, band.downsample);
+            const { quant, scale } = quantizeInt8(down);
+            for (let j = 0; j < down.length; j++) {
+              const idx = Math.min(data.length - 1, j * band.downsample);
+              recomposed[idx] += quant[j] * scale;
+            }
+            drawWave(bandCanvases[i], down, "#3b5a3f");
+            const stats = summarizeInt8(quant);
+            bandStats[i].textContent =
+              `len: ${down.length} | int8 bytes: ${quant.length} | scale: ${scale.toFixed(6)} | ` +
+              `min: ${stats.min} max: ${stats.max} mean: ${stats.mean.toFixed(2)} ` +
+              `std: ${stats.std.toFixed(2)} uniq: ${stats.uniqueCount}`;
+          }
+        }
+        if (mode === "center-delta" || mode === "delta-quant") {
+          let maeSum = 0;
+          let mseSum = 0;
+          for (let i = 0; i < data.length; i++) {
+            const d = data[i] - recomposed[i];
+            maeSum += Math.abs(d);
+            mseSum += d * d;
+          }
+          const mae = maeSum / data.length;
+          const mse = mseSum / data.length;
+          fullStats.textContent +=
+            ` | recon mae: ${mae.toFixed(6)} mse: ${mse.toFixed(6)}` +
+            ` | bytes comp: ${totalCompressedBytes}`;
+        }
+        const reconWav = buildWav(recomposed, decoded.sampleRate);
+        if (lastRecomposedUrl) {
+          URL.revokeObjectURL(lastRecomposedUrl);
+        }
+        lastRecomposedUrl = URL.createObjectURL(new Blob([reconWav], { type: "audio/wav" }));
+        recomposedAudio.src = lastRecomposedUrl;
+      }
+
+      function buildWav(samples, sampleRate) {
+        const length = samples.length;
+        const buffer = new ArrayBuffer(44 + length * 2);
+        const view = new DataView(buffer);
+        const writeString = (offset, text) => {
+          for (let i = 0; i < text.length; i++) {
+            view.setUint8(offset + i, text.charCodeAt(i));
+          }
+        };
+        writeString(0, "RIFF");
+        view.setUint32(4, 36 + length * 2, true);
+        writeString(8, "WAVE");
+        writeString(12, "fmt ");
+        view.setUint32(16, 16, true);
+        view.setUint16(20, 1, true);
+        view.setUint16(22, 1, true);
+        view.setUint32(24, sampleRate, true);
+        view.setUint32(28, sampleRate * 2, true);
+        view.setUint16(32, 2, true);
+        view.setUint16(34, 16, true);
+        writeString(36, "data");
+        view.setUint32(40, length * 2, true);
+        let offset = 44;
+        for (let i = 0; i < length; i++) {
+          let sample = Math.max(-1, Math.min(1, samples[i]));
+          sample = Math.round(sample * 32767);
+          view.setInt16(offset, sample, true);
+          offset += 2;
+        }
+        return buffer;
+      }
+
+      playOriginalBtn.addEventListener("click", () => {
+        if (originalAudio.src) {
+          originalAudio.load();
+          originalAudio.play();
+        }
+      });
+      playRecomposeBtn.addEventListener("click", () => {
+        if (recomposedAudio.src) {
+          recomposedAudio.load();
+          recomposedAudio.play();
+        }
+      });
+      analyzeBtn.addEventListener("click", analyzeWord);
+      loadManifest();
+    </script>
+  </body>
+</html>
