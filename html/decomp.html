@@ -99,6 +99,12 @@
             <option value="lossless">lossless</option>
             <option value="center-delta">center-delta</option>
             <option value="delta-quant">delta-quant</option>
+            <option value="delta-quant-opt">delta-quant-opt</option>
+          </select>
+          <label for="deltaBits">Delta bits</label>
+          <select id="deltaBits">
+            <option value="8">int8</option>
+            <option value="4">int4</option>
           </select>
           <label for="bandPreset">Bands</label>
           <select id="bandPreset">
@@ -108,6 +114,7 @@
           <button id="analyzeBtn">Analyze</button>
         </div>
         <div class="status" id="status">Idle.</div>
+        <div class="metric" id="sizeSummary"></div>
       </div>
 
       <div class="panel">
@@ -152,8 +159,10 @@
       const wordSelect = document.getElementById("wordSelect");
       const analyzeBtn = document.getElementById("analyzeBtn");
       const modeSelect = document.getElementById("modeSelect");
+      const deltaBits = document.getElementById("deltaBits");
       const bandPreset = document.getElementById("bandPreset");
       const statusEl = document.getElementById("status");
+      const sizeSummary = document.getElementById("sizeSummary");
       const fullCanvas = document.getElementById("fullCanvas");
       const fullStats = document.getElementById("fullStats");
       const playOriginalBtn = document.getElementById("playOriginalBtn");
@@ -327,6 +336,20 @@
         return { quant, scale };
       }
 
+      function quantizeDeltaInt4(delta) {
+        let peak = 0;
+        for (let i = 0; i < delta.length; i++) {
+          const v = Math.abs(delta[i]);
+          if (v > peak) peak = v;
+        }
+        const scale = peak > 0 ? peak / 7 : 1.0;
+        const quant = new Int8Array(delta.length);
+        for (let i = 0; i < delta.length; i++) {
+          quant[i] = Math.max(-8, Math.min(7, Math.round(delta[i] / scale)));
+        }
+        return { quant, scale };
+      }
+
       function downsample(data, factor) {
         if (factor <= 1) {
           return data;
@@ -383,9 +406,23 @@
         });
       }
 
+      function formatBytes(bytes) {
+        if (!Number.isFinite(bytes)) {
+          return "n/a";
+        }
+        if (bytes < 1024) {
+          return `${bytes} B`;
+        }
+        if (bytes < 1024 * 1024) {
+          return `${(bytes / 1024).toFixed(1)} KB`;
+        }
+        return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+      }
+
       async function analyzeWord() {
         const word = wordSelect.value;
         const mode = modeSelect.value;
+        const bits = Number(deltaBits.value);
         const preset = bandPreset.value;
         const activeBands = bandPresets[preset] || bandPresets.speech;
         if (!word) {
@@ -409,7 +446,8 @@
         statusEl.textContent = `Loaded ${word}`;
 
         drawWave(fullCanvas, data);
-        fullStats.textContent = `samples: ${data.length} | bytes: ${data.length * 4}`;
+        const rawBytes = data.length * 4;
+        fullStats.textContent = `samples: ${data.length} | bytes: ${rawBytes}`;
         originalAudio.src = wavUrl;
 
         const recomposed = new Float32Array(data.length);
@@ -421,7 +459,7 @@
             panelTitle.textContent = `Band ${i + 1}: ${band.name} Hz`;
           }
           const bandData = await renderBand(decoded, decoded.sampleRate, band);
-          if (mode === "center-delta" || mode === "delta-quant") {
+          if (mode === "center-delta" || mode === "delta-quant" || mode === "delta-quant-opt") {
             const center = Math.floor(bandData.length / 2);
             const left = bandData.slice(0, center + 1);
             const right = bandData.slice(center);
@@ -449,10 +487,12 @@
             const compressedBytes = Math.ceil(compressedBits / 8) + 4;
             totalCompressedBytes += compressedBytes;
 
-            if (mode === "delta-quant") {
-              const leftQuant = quantizeDeltaInt8(leftDelta);
-              const rightQuant = quantizeDeltaInt8(rightDelta);
-              deltaBytes = leftQuant.quant.length + rightQuant.quant.length + 4;
+            if (mode === "delta-quant" || mode === "delta-quant-opt") {
+              const useInt4 = bits === 4;
+              const leftQuant = useInt4 ? quantizeDeltaInt4(leftDelta) : quantizeDeltaInt8(leftDelta);
+              const rightQuant = useInt4 ? quantizeDeltaInt4(rightDelta) : quantizeDeltaInt8(rightDelta);
+              const bitsPerSample = useInt4 ? 4 : 8;
+              deltaBytes = Math.ceil((leftQuant.quant.length + rightQuant.quant.length) * bitsPerSample / 8) + 4;
               const leftRecon = new Float32Array(left.length);
               const rightRecon = new Float32Array(right.length);
               leftRecon[0] = left[0];
@@ -476,7 +516,8 @@
               bandStats[i].textContent =
                 `len: ${bandData.length} | anchor: ${bandData[center].toFixed(4)} | ` +
                 `LΔ H: ${leftEntropy.toFixed(2)}b RΔ H: ${rightEntropy.toFixed(2)}b | ` +
-                `bytes est: ${deltaBytes} | bytes comp: ${compressedBytes}`;
+                `bytes est: ${deltaBytes} | bytes comp: ${compressedBytes} | ` +
+                `q: ${useInt4 ? "int4" : "int8"}`;
             } else {
               for (let j = 0; j < bandData.length; j++) {
                 recomposed[j] += bandData[j];
@@ -515,7 +556,7 @@
               `std: ${stats.std.toFixed(2)} uniq: ${stats.uniqueCount}`;
           }
         }
-        if (mode === "center-delta" || mode === "delta-quant") {
+        if (mode === "center-delta" || mode === "delta-quant" || mode === "delta-quant-opt") {
           let maeSum = 0;
           let mseSum = 0;
           for (let i = 0; i < data.length; i++) {
@@ -529,6 +570,9 @@
             ` | recon mae: ${mae.toFixed(6)} mse: ${mse.toFixed(6)}` +
             ` | bytes comp: ${totalCompressedBytes}`;
         }
+        sizeSummary.textContent =
+          `Original: ${formatBytes(rawBytes)} | ` +
+          `Compressed (est): ${formatBytes(totalCompressedBytes)}`;
         const reconWav = buildWav(recomposed, decoded.sampleRate);
         if (lastRecomposedUrl) {
           URL.revokeObjectURL(lastRecomposedUrl);
