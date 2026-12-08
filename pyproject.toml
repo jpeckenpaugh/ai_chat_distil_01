@@ -1,0 +1,20 @@
+[project]
+name = "ai-chat-distil-01"
+version = "0.1.0"
+description = "Proof-of-concept for reconstructing canonical speech waveforms for a closed set of phrases using lightweight models and LiteRT-friendly ops."
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "numpy",
+    "tensorflow",
+    "ai_edge_litert",
+    "pronouncing",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

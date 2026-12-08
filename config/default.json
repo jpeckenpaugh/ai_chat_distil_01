@@ -1,0 +1,25 @@
+{
+  "sample_rate": 24000,
+  "target_seconds": 1.0,
+  "trim_threshold": 0.02,
+  "hint_stride": 4,
+  "voice": "Samantha",
+  "rate": 180,
+  "train": {
+    "epochs": 100,
+    "batch_size": 2,
+    "channels": 64,
+    "word_embed_dim": 16,
+    "phoneme_embed_dim": 16,
+    "target_mode": "full",
+    "band_downsample": 2,
+    "band_bits": 4,
+    "base_band_mode": "pair"
+  },
+  "mic_filter": {
+    "enabled": true,
+    "highpass_hz": 90,
+    "lowpass_hz": 8000,
+    "denoise_nf": -25
+  }
+}
